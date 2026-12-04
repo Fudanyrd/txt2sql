@@ -1,0 +1,43 @@
+name: Check LaTeX
+
+on:
+  push:
+    branches:
+      - main
+      - feat/**
+      - fix/**
+  pull_request:
+    branches:
+      - main
+      - feat/**
+      - fix/**
+
+jobs:
+  check_latex:
+    runs-on: ubuntu-24.04
+    needs: build
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+      - name: Install Texlive
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1 perl wget --no-install-recommends
+          wget https://mirrors.rit.edu/CTAN/systems/texlive/tlnet/install-tl-unx.tar.gz -O tl.tgz
+          tar xzf tl.tgz
+          cd install-tl-*
+          test -f ../.github/workflows/tl.profile
+          ./install-tl --no-interaction --profile=../.github/workflows/tl.profile
+          export PATH="$PATH:/tmp/texlive/bin:/tmp/texlive/bin/x86_64-linux"
+          tlmgr install pgf caption standalone footmisc preview pdftex xetex libertinus-fonts psnfss url
+          tlmgr update --self --all --no-auto-install --repository=https://mirrors.rit.edu/CTAN/systems/texlive/tlnet
+      - name: Compile LaTeX Files
+        working-directory: ./src
+        run: |
+          export PATH="$PATH:/tmp/texlive/bin:/tmp/texlive/bin/x86_64-linux"
+          latex_flags="-halt-on-error -interaction=nonstopmode"
+          xelatex $latex_flags proposal.tex
+          bibtex proposal.aux
+          for i in 1 2; do xelatex $latex_flags proposal.tex; done
