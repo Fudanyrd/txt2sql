@@ -31,12 +31,12 @@ jobs:
       - name: Check format
         working-directory: ./pkgs
         run:
-          ruff format --check src/ test/
+          uv run ruff format --check src/ test/
       - name: Lint with ruff
         working-directory: ./pkgs
         run: |
-          ruff check src/ test/
+          uv run ruff check src/ test/
       - name: Test with pytest
         working-directory: ./pkgs
         run: |
-          pytest test/
+          uv run pytest test/
