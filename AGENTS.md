@@ -10,6 +10,7 @@ This repository supports a **research-proposal writing project whose objective i
 txt2sql/
 ├── map.csv                # Paper index: front, BibTeX ID, PDF location
 ├── papers/                # Downloaded paper PDFs (git-ignored)
+├── pkgs/                  # python package (containing its own AGENTS.md)
 ├── src/
 │   ├── main.tex           # Text-to-SQL reference graph and grouped bibliography table
 │   ├── ref.bib            # BibTeX source of truth for all references

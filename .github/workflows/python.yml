@@ -1,0 +1,42 @@
+name: Check Python Package
+on:
+  push:
+    branches:
+      - main
+      - feat/**
+      - fix/**
+  pull_request:
+    branches:
+      - main
+      - feat/**
+      - fix/**
+
+jobs:
+  lint_and_test:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+      # setup minimum supported version of Python
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: 3.10
+      - name: Install dependencies
+        working-directory: ./pkgs
+        run: |
+          python -m pip install --upgrade pip
+          pip install uv
+          uv sync --dev --locked
+      - name: Check format
+        working-directory: ./pkgs
+        run:
+          ruff format --check src/ test/
+      - name: Lint with ruff
+        working-directory: ./pkgs
+        run: |
+          ruff check src/ test/
+      - name: Test with pytest
+        working-directory: ./pkgs
+        run: |
+          pytest test/
