@@ -30,7 +30,7 @@ jobs:
           test -f ../.github/workflows/tl.profile
           ./install-tl --no-interaction --profile=../.github/workflows/tl.profile
           export PATH="$PATH:/tmp/texlive/bin:/tmp/texlive/bin/x86_64-linux"
-          tlmgr install pgf caption standalone footmisc preview pdftex xetex libertinus-fonts psnfss url bibtex biblatex biber amsmath amssymb
+          tlmgr install pgf caption standalone footmisc preview pdftex xetex libertinus-fonts psnfss url bibtex biblatex biber amsmath amsfonts xcolor colortbl natbib hyperref
           tlmgr update --self --all --no-auto-install --repository=https://mirrors.rit.edu/CTAN/systems/texlive/tlnet
       - name: Compile LaTeX Files
         working-directory: ./src
