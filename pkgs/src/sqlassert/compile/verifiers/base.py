@@ -1,7 +1,7 @@
 import itertools
-import re
+import operator
 from collections.abc import Callable
-from typing import Any
+from typing import Any, ClassVar
 
 import sqlglot
 import z3
@@ -14,116 +14,26 @@ from sqlassert.compile.types import (
     QueryModel,
     Relation,
 )
-
-# ---------------------------------------------------------------------------
-# Type -> SMT sort mapping (numeric types only for now).
-# ---------------------------------------------------------------------------
-
-_INT_TYPES = {
-    "INT",
-    "INTEGER",
-    "BIGINT",
-    "SMALLINT",
-    "TINYINT",
-    "MEDIUMINT",
-    "INT128",
-    "INT256",
-    "UINT",
-    "UBIGINT",
-    "USMALLINT",
-    "UTINYINT",
-    "UMEDIUMINT",
-    "UINT128",
-    "UINT256",
-    "SERIAL",
-    "BIGSERIAL",
-    "SMALLSERIAL",
-    "YEAR",
-    "BIT",
-}
-
-_REAL_TYPES = {
-    "FLOAT",
-    "DOUBLE",
-    "REAL",
-    "DECIMAL",
-    "DECIMAL32",
-    "DECIMAL64",
-    "DECIMAL128",
-    "DECIMAL256",
-    "BIGDECIMAL",
-    "BIGNUM",
-    "NUMERIC",
-    "MONEY",
-    "SMALLMONEY",
-    "UDECIMAL",
-}
-
-
-def _normalize_type(dtype: exp.DataType.Type | str | None) -> str:
-    name = getattr(dtype, "name", str(dtype or "")).upper()
-    if name in _INT_TYPES:
-        return "INT"
-    if name in _REAL_TYPES:
-        return "REAL"
-    raise UnsupportedSQL(f"unsupported SQL type: {name!r}")
+from sqlassert.compile.z3_utils import (
+    Z3_EXPR_REFS,
+    Z3_TYPE_SORTS,
+    make_tuple_sort,
+    z3_to_python_value,
+)
 
 
 def _sort_for_type(type_name: str) -> z3.SortRef:
-    if type_name == "INT":
-        return z3.IntSort()
-    if type_name == "REAL":
-        return z3.RealSort()
-    raise UnsupportedSQL(f"no SMT sort for type {type_name!r}")
+    constructor = Z3_TYPE_SORTS.get(type_name)
+    if constructor is None:
+        raise UnsupportedSQL(f"no SMT sort for type {type_name!r}")
+    return constructor()
 
 
 def _to_z3(value: Any, type_name: str) -> z3.ExprRef:
-    if type_name == "INT":
-        return z3.IntVal(int(value))
-    if type_name == "REAL":
-        return z3.RealVal(value)
-    raise UnsupportedSQL(f"no SMT constant for type {type_name!r}")
-
-
-def _to_python(term: z3.ExprRef) -> Any:
-    """Reduce a ground term to a Python value (int or float for now)."""
-    term = z3.simplify(term)
-    if z3.is_int_value(term):
-        return term.as_long()
-    if z3.is_rational_value(term):
-        return float(term.as_fraction())
-    if z3.is_algebraic_value(term):
-        return float(term.approx(16).as_fraction())
-    raise UnsupportedSQL(f"cannot ground term: {term}")
-
-
-# ---------------------------------------------------------------------------
-# Tuple sorts
-# ---------------------------------------------------------------------------
-
-_IDENT = re.compile(r"\W")
-
-
-def _z3_name(name: str) -> str:
-    name = _IDENT.sub("_", name)
-    if not name or name[0].isdigit():
-        name = "q_" + name
-    return name
-
-
-def _make_tuple_sort(
-    name: str, columns: list[Column]
-) -> tuple[z3.SortRef, Callable, dict]:
-    if len(columns) == 1:
-        col = columns[0]
-        return col.sort, (lambda *a: a[0]), {col.name: (lambda t: t)}
-
-    dt = z3.Datatype(_z3_name(name))
-    dt.declare("mk", *[(f"f{i}", col.sort) for i, col in enumerate(columns)])
-    sort = dt.create()
-    constructor = sort.mk
-    accessors = {col.name: getattr(sort, f"f{i}") for i, col in enumerate(columns)}
-    return sort, constructor, accessors
+    constructor = Z3_EXPR_REFS.get(type_name)
+    if constructor is None:
+        raise UnsupportedSQL(f"no SMT constructor for type {type_name!r}")
+    return constructor(value)
 
 
 # ---------------------------------------------------------------------------
@@ -140,112 +50,154 @@ def _literal_value(node: exp.Literal) -> tuple[z3.ExprRef, str]:
     return z3.IntVal(text), "INT"
 
 
-def _compile_expr(
-    node: exp.Expression, env: dict[str, z3.ExprRef]
-) -> tuple[z3.ExprRef, str]:
-    """Compile a scalar SQL expression to ``(z3_term, type_name)``.
+# mirror ``sqlglot.generator.Generator``'s design to support
+# multiple SQL dialects.
+class Verifier:
+    _INT_TYPES: ClassVar[set[str]] = {
+        "INT",
+        "INTEGER",
+        "BIGINT",
+        "SMALLINT",
+        "TINYINT",
+        "MEDIUMINT",
+        "INT128",
+        "INT256",
+        "UINT",
+        "UBIGINT",
+        "USMALLINT",
+        "UTINYINT",
+        "UMEDIUMINT",
+        "UINT128",
+        "UINT256",
+        "SERIAL",
+        "BIGSERIAL",
+        "SMALLSERIAL",
+        "YEAR",
+        "BIT",
+    }
+    _REAL_TYPES: ClassVar[set[str]] = {
+        "FLOAT",
+        "DOUBLE",
+        "REAL",
+        "DECIMAL",
+        "DECIMAL32",
+        "DECIMAL64",
+        "DECIMAL128",
+        "DECIMAL256",
+        "BIGDECIMAL",
+        "BIGNUM",
+        "NUMERIC",
+        "MONEY",
+        "SMALLMONEY",
+        "UDECIMAL",
+    }
 
-    ``env`` maps a column name to its symbolic variable. Only the numeric and
-    boolean operators needed by common projection/WHERE clauses are handled;
-    every other operator raises :class:`UnsupportedSQL`.
-    """
-    if isinstance(node, exp.Column):
+    _EXPR_COMPILERS: ClassVar[dict[type[exp.Expression], Callable]] = {
+        exp.Column: lambda self, node, env: self._compile_column(node, env),
+        exp.Literal: lambda self, node, env: _literal_value(node),
+        exp.Paren: lambda self, node, env: self._compile_expr(node.this, env),
+        exp.Alias: lambda self, node, env: self._compile_expr(node.this, env),
+        exp.Neg: lambda self, node, env: self._compile_unary(node, env, operator.neg),
+        exp.Abs: lambda self, node, env: self._compile_unary(node, env, z3.Abs),
+        exp.Add: lambda self, node, env: self._compile_binary_arith(
+            node, env, operator.add
+        ),
+        exp.Sub: lambda self, node, env: self._compile_binary_arith(
+            node, env, operator.sub
+        ),
+        exp.Mul: lambda self, node, env: self._compile_binary_arith(
+            node, env, operator.mul
+        ),
+        exp.Div: lambda self, node, env: self._compile_div(node, env),
+        exp.Pow: lambda self, node, env: self._compile_binary_arith(
+            node, env, operator.pow
+        ),
+        exp.EQ: lambda self, node, env: self._compile_compare(node, env, operator.eq),
+        exp.NEQ: lambda self, node, env: self._compile_compare(node, env, operator.ne),
+        exp.GT: lambda self, node, env: self._compile_compare(node, env, operator.gt),
+        exp.GTE: lambda self, node, env: self._compile_compare(node, env, operator.ge),
+        exp.LT: lambda self, node, env: self._compile_compare(node, env, operator.lt),
+        exp.LTE: lambda self, node, env: self._compile_compare(node, env, operator.le),
+        exp.And: lambda self, node, env: self._compile_logical(node, env, z3.And),
+        exp.Or: lambda self, node, env: self._compile_logical(node, env, z3.Or),
+        exp.Not: lambda self, node, env: self._compile_not(node, env),
+    }
+
+    def _compile_expr(
+        self, node: exp.Expression, env: dict[str, z3.ExprRef]
+    ) -> tuple[z3.ExprRef, str]:
+        """Compile a scalar SQL expression to ``(z3_term, type_name)``.
+
+        ``env`` maps a column name to its symbolic variable. Only the numeric and
+        boolean operators needed by common projection/WHERE clauses are handled;
+        every other operator raises :class:`UnsupportedSQL`.
+        """
+        handler = self._EXPR_COMPILERS.get(type(node))
+        if handler is None:
+            raise UnsupportedSQL(f"unsupported expression: {node.sql()}")
+        return handler(self, node, env)
+
+    @staticmethod
+    def _compile_column(
+        node: exp.Column, env: dict[str, z3.ExprRef]
+    ) -> tuple[z3.ExprRef, str]:
         name = node.name.lower()
         if name not in env:
             raise UnsupportedSQL(f"unknown column: {name}")
         term = env[name]
         return term, "INT" if term.sort() == z3.IntSort() else "REAL"
 
-    if isinstance(node, exp.Literal):
-        return _literal_value(node)
+    def _compile_unary(
+        self, node: exp.Expression, env: dict[str, z3.ExprRef], op: Callable
+    ) -> tuple[z3.ExprRef, str]:
+        term, t = self._compile_expr(node.this, env)
+        return op(term), t
 
-    if isinstance(node, exp.Paren):
-        return _compile_expr(node.this, env)
+    def _compile_binary_arith(
+        self, node: exp.Expression, env: dict[str, z3.ExprRef], op: Callable
+    ) -> tuple[z3.ExprRef, str]:
+        l, lt = self._compile_expr(node.this, env)
+        r, rt = self._compile_expr(node.expression, env)
+        return op(l, r), ("REAL" if "REAL" in (lt, rt) else "INT")
 
-    if isinstance(node, exp.Alias):
-        return _compile_expr(node.this, env)
-
-    if isinstance(node, exp.Neg):
-        term, t = _compile_expr(node.this, env)
-        return (-term), t
-
-    if isinstance(node, exp.Abs):
-        term, t = _compile_expr(node.this, env)
-        return z3.Abs(term), t
-
-    if isinstance(node, exp.Add):
-        l, lt = _compile_expr(node.this, env)
-        r, rt = _compile_expr(node.expression, env)
-        return (l + r), ("REAL" if "REAL" in (lt, rt) else "INT")
-
-    if isinstance(node, exp.Sub):
-        l, lt = _compile_expr(node.this, env)
-        r, rt = _compile_expr(node.expression, env)
-        return (l - r), ("REAL" if "REAL" in (lt, rt) else "INT")
-
-    if isinstance(node, exp.Mul):
-        l, lt = _compile_expr(node.this, env)
-        r, rt = _compile_expr(node.expression, env)
-        return (l * r), ("REAL" if "REAL" in (lt, rt) else "INT")
-
-    if isinstance(node, exp.Div):
+    def _compile_div(
+        self, node: exp.Div, env: dict[str, z3.ExprRef]
+    ) -> tuple[z3.ExprRef, str]:
         # NOTE: SQLite ``/`` is real division; Postgres ``/`` truncates for
         # integers. Dialect-accurate division is a TODO; we use SMT division.
-        l, lt = _compile_expr(node.this, env)
-        r, rt = _compile_expr(node.expression, env)
+        l, lt = self._compile_expr(node.this, env)
+        r, rt = self._compile_expr(node.expression, env)
         if lt == rt == "INT":
             return z3.Div(l, r), "INT"
         return (l / r), "REAL"
 
-    if isinstance(node, exp.Pow):
-        l, lt = _compile_expr(node.this, env)
-        r, rt = _compile_expr(node.expression, env)
-        return (l**r), ("REAL" if "REAL" in (lt, rt) else "INT")
+    def _compile_compare(
+        self, node: exp.Expression, env: dict[str, z3.ExprRef], op: Callable
+    ) -> tuple[z3.ExprRef, str]:
+        l, _ = self._compile_expr(node.this, env)
+        r, _ = self._compile_expr(node.expression, env)
+        return op(l, r), "BOOL"
 
-    # Boolean operators -----------------------------------------------------
-    if isinstance(node, exp.EQ):
-        l, _ = _compile_expr(node.this, env)
-        r, _ = _compile_expr(node.expression, env)
-        return (l == r), "BOOL"
-    if isinstance(node, exp.NEQ):
-        l, _ = _compile_expr(node.this, env)
-        r, _ = _compile_expr(node.expression, env)
-        return (l != r), "BOOL"
-    if isinstance(node, exp.GT):
-        l, _ = _compile_expr(node.this, env)
-        r, _ = _compile_expr(node.expression, env)
-        return (l > r), "BOOL"
-    if isinstance(node, exp.GTE):
-        l, _ = _compile_expr(node.this, env)
-        r, _ = _compile_expr(node.expression, env)
-        return (l >= r), "BOOL"
-    if isinstance(node, exp.LT):
-        l, _ = _compile_expr(node.this, env)
-        r, _ = _compile_expr(node.expression, env)
-        return (l < r), "BOOL"
-    if isinstance(node, exp.LTE):
-        l, _ = _compile_expr(node.this, env)
-        r, _ = _compile_expr(node.expression, env)
-        return (l <= r), "BOOL"
-    if isinstance(node, exp.And):
-        l, _ = _compile_expr(node.this, env)
-        r, _ = _compile_expr(node.expression, env)
-        return z3.And(l, r), "BOOL"
-    if isinstance(node, exp.Or):
-        l, _ = _compile_expr(node.this, env)
-        r, _ = _compile_expr(node.expression, env)
-        return z3.Or(l, r), "BOOL"
-    if isinstance(node, exp.Not):
-        term, _ = _compile_expr(node.this, env)
+    def _compile_logical(
+        self, node: exp.Expression, env: dict[str, z3.ExprRef], op: Callable
+    ) -> tuple[z3.ExprRef, str]:
+        l, _ = self._compile_expr(node.this, env)
+        r, _ = self._compile_expr(node.expression, env)
+        return op(l, r), "BOOL"
+
+    def _compile_not(
+        self, node: exp.Not, env: dict[str, z3.ExprRef]
+    ) -> tuple[z3.ExprRef, str]:
+        term, _ = self._compile_expr(node.this, env)
         return z3.Not(term), "BOOL"
 
-    raise UnsupportedSQL(f"unsupported expression: {node.sql()}")
-
-
-# mirror ``sqlglot.generator.Generator``'s design to support
-# multiple SQL dialects.
-class Verifier:
-    # TRANSFORMS: typing.ClassVar[dict[type[exp.Expr], typing.Callable[..., str]]] = {}
+    def _normalize_type(self, dtype: exp.DataType.Type | str | None) -> str:
+        name = getattr(dtype, "name", str(dtype or "")).upper()
+        if name in self._INT_TYPES:
+            return "INT"
+        if name in self._REAL_TYPES:
+            return "REAL"
+        raise UnsupportedSQL(f"unsupported SQL type: {name!r}")
 
     def __init__(self, dialect: str, model: QueryModel):
         self.dialect = dialect
@@ -267,7 +219,10 @@ class Verifier:
         per_col = [list(rel.domains[i]) for i in range(rel.arity)]
         rows = []
         for vals in itertools.product(*per_col):
-            terms = [_to_z3(v, col.type_name) for v, col in zip(vals, rel.columns)]
+            terms = [
+                z3_to_python_value(_to_z3(v, col.type_name))
+                for v, col in zip(vals, rel.columns)
+            ]
             rows.append((tuple(vals), rel.constructor(*terms)))
         self._enum_cache[rel.name] = rows
         return rows
@@ -296,7 +251,7 @@ class Verifier:
 
         for elem in schema.expressions:
             if isinstance(elem, exp.ColumnDef):
-                type_name = _normalize_type(elem.find(exp.DataType).this)
+                type_name = self._normalize_type(elem.find(exp.DataType).this)
                 columns.append(
                     Column(
                         name=elem.name.lower(),
@@ -322,7 +277,7 @@ class Verifier:
                     key_columns = [elem.name.lower()]
 
         domains = [self._domain(c.type_name) for c in columns]
-        sort, ctor, accessors = _make_tuple_sort(table_name, columns)
+        sort, ctor, accessors = make_tuple_sort(table_name, columns)
         bag = z3.Array(table_name, sort, z3.IntSort())
         rel = Relation(
             name=table_name,
@@ -446,11 +401,11 @@ class Verifier:
         out_specs: list[tuple[str, z3.ExprRef, str]] = []
         for e in select.expressions:
             alias = (e.alias or e.sql()).lower()
-            term, tname = _compile_expr(e, env)
+            term, tname = self._compile_expr(e, env)
             out_specs.append((alias, term, tname))
 
         where = select.args.get("where")
-        where_term, _ = _compile_expr(where.this, env) if where else (None, None)
+        where_term, _ = self._compile_expr(where.this, env) if where else (None, None)
 
         # Evaluate the projection over every concrete source tuple.
         src_rows = self._enumerate(src)
@@ -467,7 +422,8 @@ class Verifier:
                 if not z3.is_true(cond):
                     raise UnsupportedSQL("WHERE clause did not ground to a literal")
             ov = tuple(
-                _to_python(z3.substitute(term, subs)) for _, term, _ in out_specs
+                z3_to_python_value(z3.substitute(term, subs))
+                for _, term, _ in out_specs
             )
             produced.setdefault(ov, []).append(src.bag[tuple_term])
 
@@ -475,7 +431,7 @@ class Verifier:
             Column(name=alias, type_name=tname, sort=_sort_for_type(tname))
             for alias, _, tname in out_specs
         ]
-        out_sort, ctor, accessors = _make_tuple_sort(name, out_columns)
+        out_sort, ctor, accessors = make_tuple_sort(name, out_columns)
         out_bag = z3.Array(name, out_sort, z3.IntSort())
 
         # Bounded output domain: product of the per-column produced values.
