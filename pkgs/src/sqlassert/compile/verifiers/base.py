@@ -1,0 +1,499 @@
+import itertools
+import re
+from collections.abc import Callable
+from typing import Any
+
+import sqlglot
+import z3
+from sqlglot import exp
+from z3 import Solver
+
+from sqlassert.compile import UnsupportedSQL
+from sqlassert.compile.types import (
+    Column,
+    QueryModel,
+    Relation,
+)
+
+# ---------------------------------------------------------------------------
+# Type -> SMT sort mapping (numeric types only for now).
+# ---------------------------------------------------------------------------
+
+_INT_TYPES = {
+    "INT",
+    "INTEGER",
+    "BIGINT",
+    "SMALLINT",
+    "TINYINT",
+    "MEDIUMINT",
+    "INT128",
+    "INT256",
+    "UINT",
+    "UBIGINT",
+    "USMALLINT",
+    "UTINYINT",
+    "UMEDIUMINT",
+    "UINT128",
+    "UINT256",
+    "SERIAL",
+    "BIGSERIAL",
+    "SMALLSERIAL",
+    "YEAR",
+    "BIT",
+}
+
+_REAL_TYPES = {
+    "FLOAT",
+    "DOUBLE",
+    "REAL",
+    "DECIMAL",
+    "DECIMAL32",
+    "DECIMAL64",
+    "DECIMAL128",
+    "DECIMAL256",
+    "BIGDECIMAL",
+    "BIGNUM",
+    "NUMERIC",
+    "MONEY",
+    "SMALLMONEY",
+    "UDECIMAL",
+}
+
+
+def _normalize_type(dtype: exp.DataType.Type | str | None) -> str:
+    name = getattr(dtype, "name", str(dtype or "")).upper()
+    if name in _INT_TYPES:
+        return "INT"
+    if name in _REAL_TYPES:
+        return "REAL"
+    raise UnsupportedSQL(f"unsupported SQL type: {name!r}")
+
+
+def _sort_for_type(type_name: str) -> z3.SortRef:
+    if type_name == "INT":
+        return z3.IntSort()
+    if type_name == "REAL":
+        return z3.RealSort()
+    raise UnsupportedSQL(f"no SMT sort for type {type_name!r}")
+
+
+def _to_z3(value: Any, type_name: str) -> z3.ExprRef:
+    if type_name == "INT":
+        return z3.IntVal(int(value))
+    if type_name == "REAL":
+        return z3.RealVal(value)
+    raise UnsupportedSQL(f"no SMT constant for type {type_name!r}")
+
+
+def _to_python(term: z3.ExprRef) -> Any:
+    """Reduce a ground term to a Python value (int or float for now)."""
+    term = z3.simplify(term)
+    if z3.is_int_value(term):
+        return term.as_long()
+    if z3.is_rational_value(term):
+        return float(term.as_fraction())
+    if z3.is_algebraic_value(term):
+        return float(term.approx(16).as_fraction())
+    raise UnsupportedSQL(f"cannot ground term: {term}")
+
+
+# ---------------------------------------------------------------------------
+# Tuple sorts
+# ---------------------------------------------------------------------------
+
+_IDENT = re.compile(r"\W")
+
+
+def _z3_name(name: str) -> str:
+    name = _IDENT.sub("_", name)
+    if not name or name[0].isdigit():
+        name = "q_" + name
+    return name
+
+
+def _make_tuple_sort(
+    name: str, columns: list[Column]
+) -> tuple[z3.SortRef, Callable, dict]:
+    if len(columns) == 1:
+        col = columns[0]
+        return col.sort, (lambda *a: a[0]), {col.name: (lambda t: t)}
+
+    dt = z3.Datatype(_z3_name(name))
+    dt.declare("mk", *[(f"f{i}", col.sort) for i, col in enumerate(columns)])
+    sort = dt.create()
+    constructor = sort.mk
+    accessors = {col.name: getattr(sort, f"f{i}") for i, col in enumerate(columns)}
+    return sort, constructor, accessors
+
+
+# ---------------------------------------------------------------------------
+# Expression compiler
+# ---------------------------------------------------------------------------
+
+
+def _literal_value(node: exp.Literal) -> tuple[z3.ExprRef, str]:
+    text = str(node.this)
+    if node.args.get("is_string"):
+        raise UnsupportedSQL("string literals are not supported yet")
+    if any(c in text for c in ".eE"):
+        return z3.RealVal(text), "REAL"
+    return z3.IntVal(text), "INT"
+
+
+def _compile_expr(
+    node: exp.Expression, env: dict[str, z3.ExprRef]
+) -> tuple[z3.ExprRef, str]:
+    """Compile a scalar SQL expression to ``(z3_term, type_name)``.
+
+    ``env`` maps a column name to its symbolic variable. Only the numeric and
+    boolean operators needed by common projection/WHERE clauses are handled;
+    every other operator raises :class:`UnsupportedSQL`.
+    """
+    if isinstance(node, exp.Column):
+        name = node.name.lower()
+        if name not in env:
+            raise UnsupportedSQL(f"unknown column: {name}")
+        term = env[name]
+        return term, "INT" if term.sort() == z3.IntSort() else "REAL"
+
+    if isinstance(node, exp.Literal):
+        return _literal_value(node)
+
+    if isinstance(node, exp.Paren):
+        return _compile_expr(node.this, env)
+
+    if isinstance(node, exp.Alias):
+        return _compile_expr(node.this, env)
+
+    if isinstance(node, exp.Neg):
+        term, t = _compile_expr(node.this, env)
+        return (-term), t
+
+    if isinstance(node, exp.Abs):
+        term, t = _compile_expr(node.this, env)
+        return z3.Abs(term), t
+
+    if isinstance(node, exp.Add):
+        l, lt = _compile_expr(node.this, env)
+        r, rt = _compile_expr(node.expression, env)
+        return (l + r), ("REAL" if "REAL" in (lt, rt) else "INT")
+
+    if isinstance(node, exp.Sub):
+        l, lt = _compile_expr(node.this, env)
+        r, rt = _compile_expr(node.expression, env)
+        return (l - r), ("REAL" if "REAL" in (lt, rt) else "INT")
+
+    if isinstance(node, exp.Mul):
+        l, lt = _compile_expr(node.this, env)
+        r, rt = _compile_expr(node.expression, env)
+        return (l * r), ("REAL" if "REAL" in (lt, rt) else "INT")
+
+    if isinstance(node, exp.Div):
+        # NOTE: SQLite ``/`` is real division; Postgres ``/`` truncates for
+        # integers. Dialect-accurate division is a TODO; we use SMT division.
+        l, lt = _compile_expr(node.this, env)
+        r, rt = _compile_expr(node.expression, env)
+        if lt == rt == "INT":
+            return z3.Div(l, r), "INT"
+        return (l / r), "REAL"
+
+    if isinstance(node, exp.Pow):
+        l, lt = _compile_expr(node.this, env)
+        r, rt = _compile_expr(node.expression, env)
+        return (l**r), ("REAL" if "REAL" in (lt, rt) else "INT")
+
+    # Boolean operators -----------------------------------------------------
+    if isinstance(node, exp.EQ):
+        l, _ = _compile_expr(node.this, env)
+        r, _ = _compile_expr(node.expression, env)
+        return (l == r), "BOOL"
+    if isinstance(node, exp.NEQ):
+        l, _ = _compile_expr(node.this, env)
+        r, _ = _compile_expr(node.expression, env)
+        return (l != r), "BOOL"
+    if isinstance(node, exp.GT):
+        l, _ = _compile_expr(node.this, env)
+        r, _ = _compile_expr(node.expression, env)
+        return (l > r), "BOOL"
+    if isinstance(node, exp.GTE):
+        l, _ = _compile_expr(node.this, env)
+        r, _ = _compile_expr(node.expression, env)
+        return (l >= r), "BOOL"
+    if isinstance(node, exp.LT):
+        l, _ = _compile_expr(node.this, env)
+        r, _ = _compile_expr(node.expression, env)
+        return (l < r), "BOOL"
+    if isinstance(node, exp.LTE):
+        l, _ = _compile_expr(node.this, env)
+        r, _ = _compile_expr(node.expression, env)
+        return (l <= r), "BOOL"
+    if isinstance(node, exp.And):
+        l, _ = _compile_expr(node.this, env)
+        r, _ = _compile_expr(node.expression, env)
+        return z3.And(l, r), "BOOL"
+    if isinstance(node, exp.Or):
+        l, _ = _compile_expr(node.this, env)
+        r, _ = _compile_expr(node.expression, env)
+        return z3.Or(l, r), "BOOL"
+    if isinstance(node, exp.Not):
+        term, _ = _compile_expr(node.this, env)
+        return z3.Not(term), "BOOL"
+
+    raise UnsupportedSQL(f"unsupported expression: {node.sql()}")
+
+
+# mirror ``sqlglot.generator.Generator``'s design to support
+# multiple SQL dialects.
+class Verifier:
+    # TRANSFORMS: typing.ClassVar[dict[type[exp.Expr], typing.Callable[..., str]]] = {}
+
+    def __init__(self, dialect: str, model: QueryModel):
+        self.dialect = dialect
+        self.model = model
+        self.solver = Solver()
+        self._enum_cache: dict[str, list[tuple[tuple, z3.ExprRef]]] = {}
+
+    # -- helpers ------------------------------------------------------------
+    def _domain(self, type_name: str) -> tuple:
+        dom = self.model.domains.get(type_name)
+        if dom is None:
+            raise UnsupportedSQL(f"no domain for type {type_name!r}")
+        return dom.values
+
+    def _enumerate(self, rel: Relation) -> list[tuple[tuple, z3.ExprRef]]:
+        """All concrete tuples of ``rel`` within its bounded domain."""
+        if rel.name in self._enum_cache:
+            return self._enum_cache[rel.name]
+        per_col = [list(rel.domains[i]) for i in range(rel.arity)]
+        rows = []
+        for vals in itertools.product(*per_col):
+            terms = [_to_z3(v, col.type_name) for v, col in zip(vals, rel.columns)]
+            rows.append((tuple(vals), rel.constructor(*terms)))
+        self._enum_cache[rel.name] = rows
+        return rows
+
+    # -- schema compilation --------------------------------------------------
+    def compile_schema(self, schema_sql: str) -> None:
+        statements = sqlglot.parse(schema_sql, read=self.dialect)
+        self._compile_schema(statements)
+
+    def _compile_schema(self, statements: list[exp.Expr]) -> None:
+        for stmt in statements:
+            if not isinstance(stmt, exp.Create):
+                continue
+            if stmt.kind == "TABLE":
+                self._compile_create_table(stmt)
+            elif stmt.kind == "INDEX":
+                self._compile_create_index(stmt)
+            # VIEWs and other statements are ignored for now.
+
+    def _compile_create_table(self, create: exp.Create) -> None:
+        schema = create.this
+        table_name = schema.this.name.lower()
+        columns: list[Column] = []
+        key_columns: list[str] = []
+        fks: list[tuple[list[str], str, list[str]]] = []
+
+        for elem in schema.expressions:
+            if isinstance(elem, exp.ColumnDef):
+                type_name = _normalize_type(elem.find(exp.DataType).this)
+                columns.append(
+                    Column(
+                        name=elem.name.lower(),
+                        type_name=type_name,
+                        sort=_sort_for_type(type_name),
+                    )
+                )
+            elif isinstance(elem, exp.PrimaryKey):
+                key_columns = [c.name.lower() for c in elem.expressions]
+            elif isinstance(elem, exp.ForeignKey):
+                local = [c.name.lower() for c in elem.expressions]
+                ref = elem.find(exp.Reference)
+                ref_table = ref.this.this.name.lower()
+                ref_cols = [c.name.lower() for c in ref.this.expressions]
+                fks.append((local, ref_table, ref_cols))
+
+        # column-level PRIMARY KEY
+        if not key_columns:
+            for elem in schema.expressions:
+                if isinstance(elem, exp.ColumnDef) and elem.find(
+                    exp.PrimaryKeyColumnConstraint
+                ):
+                    key_columns = [elem.name.lower()]
+
+        domains = [self._domain(c.type_name) for c in columns]
+        sort, ctor, accessors = _make_tuple_sort(table_name, columns)
+        bag = z3.Array(table_name, sort, z3.IntSort())
+        rel = Relation(
+            name=table_name,
+            columns=columns,
+            tuple_sort=sort,
+            constructor=ctor,
+            accessors=accessors,
+            bag=bag,
+            domains=domains,
+            key_columns=key_columns,
+        )
+        self.model.tables[table_name] = rel
+
+        # multiplicity bound: 0 <= bag[t] <= M on-domain, 0 off-domain
+        self._bound_bag(rel)
+        if key_columns:
+            self._add_primary_key(rel)
+        for local, ref_table, ref_cols in fks:
+            self._add_foreign_key(rel, local, ref_table, ref_cols)
+
+    def _compile_create_index(self, create: exp.Create) -> None:
+        # An index is a physical access hint; it imposes no logical constraint
+        # on the bag encoding, so it is parsed and intentionally ignored.
+        index = create.this
+        _ = index.name
+
+    # -- relational constraints ---------------------------------------------
+    def _bound_bag(self, rel: Relation) -> None:
+        M = self.model.multiplicity
+        rows = self._enumerate(rel)
+        for vals, term in rows:
+            self.solver.add(rel.bag[term] >= 0, rel.bag[term] <= M)
+        # Off-domain tuples are forced to zero.
+        cols = rel.columns
+        vars_ = [z3.Const(f"{rel.name}_v{i}", c.sort) for i, c in enumerate(cols)]
+        in_dom = z3.And(
+            *[
+                z3.Or(*[v == _to_z3(d, cols[i].type_name) for d in rel.domains[i]])
+                for i, v in enumerate(vars_)
+            ]
+        )
+        self.solver.add(
+            z3.ForAll(
+                vars_,
+                z3.Implies(z3.Not(in_dom), rel.bag[rel.constructor(*vars_)] == 0),
+            )
+        )
+
+    def _add_primary_key(self, rel: Relation) -> None:
+        key_idx = [rel.columns.index(self._col(rel, k)) for k in rel.key_columns]
+        rows = self._enumerate(rel)
+        groups: dict[tuple, list[z3.ExprRef]] = {}
+        for vals, term in rows:
+            groups.setdefault(tuple(vals[i] for i in key_idx), []).append(term)
+        for terms in groups.values():
+            self.solver.add(z3.Sum([rel.bag[t] for t in terms]) <= 1)
+
+    def _add_foreign_key(
+        self, rel: Relation, local: list[str], ref_table: str, ref_cols: list[str]
+    ) -> None:
+        ref = self.model.tables.get(ref_table)
+        if ref is None:
+            raise UnsupportedSQL(f"foreign key references unknown table {ref_table!r}")
+        local_idx = [rel.columns.index(self._col(rel, c)) for c in local]
+        ref_idx = [ref.columns.index(self._col(ref, c)) for c in ref_cols]
+
+        local_rows = self._enumerate(rel)
+        ref_rows = self._enumerate(ref)
+        local_by_key: dict[tuple, list[z3.ExprRef]] = {}
+        for vals, term in local_rows:
+            local_by_key.setdefault(tuple(vals[i] for i in local_idx), []).append(term)
+        ref_by_key: dict[tuple, list[z3.ExprRef]] = {}
+        for vals, term in ref_rows:
+            ref_by_key.setdefault(tuple(vals[i] for i in ref_idx), []).append(term)
+
+        for key, local_terms in local_by_key.items():
+            local_sum = z3.Sum([rel.bag[t] for t in local_terms])
+            ref_sum = z3.Sum([ref.bag[t] for t in ref_by_key.get(key, [])])
+            self.solver.add(z3.Implies(local_sum > 0, ref_sum > 0))
+
+    @staticmethod
+    def _col(rel: Relation, name: str) -> Column:
+        for c in rel.columns:
+            if c.name == name:
+                return c
+        raise UnsupportedSQL(f"unknown column {name!r} in {rel.name!r}")
+
+    # -- query compilation ---------------------------------------------------
+    def compile_candidate(self, candidate_sql: str) -> None:
+        query = sqlglot.parse_one(candidate_sql, read=self.dialect)
+        self._compile_candidate(query)
+
+    def _compile_candidate(self, query: exp.Expr) -> None:
+        # WITH ... AS -> named intermediate relations (CTEs).
+        with_ = query.args.get("with_")
+        if with_ is not None:
+            for cte in with_.expressions:
+                name = cte.alias.lower()
+                self.model.aliases[name] = self._compile_select(cte.this, name)
+
+        self.model.result = self._compile_select(query, "result")
+
+    def _resolve_relation(self, name: str) -> Relation:
+        return self.model.tables.get(name) or self.model.aliases.get(name)  # type: ignore[return-value]
+
+    def _compile_select(self, select: exp.Select, name: str) -> Relation:
+        from_ = select.args.get("from_")
+        if from_ is None or from_.args.get("joins"):
+            raise UnsupportedSQL("joins / FROM-less queries are not supported yet")
+        src = self._resolve_relation(from_.this.name.lower())
+        if src is None:
+            raise UnsupportedSQL(f"unknown relation in FROM: {from_.this.name}")
+
+        # Symbolic variables for the source columns.
+        env: dict[str, z3.ExprRef] = {}
+        sym = [z3.Const(f"{src.name}_{c.name}", c.sort) for c in src.columns]
+        for c, s in zip(src.columns, sym):
+            env[c.name] = s
+
+        # Compile projection expressions.
+        out_specs: list[tuple[str, z3.ExprRef, str]] = []
+        for e in select.expressions:
+            alias = (e.alias or e.sql()).lower()
+            term, tname = _compile_expr(e, env)
+            out_specs.append((alias, term, tname))
+
+        where = select.args.get("where")
+        where_term, _ = _compile_expr(where.this, env) if where else (None, None)
+
+        # Evaluate the projection over every concrete source tuple.
+        src_rows = self._enumerate(src)
+        sub_templates = list(zip(sym, src.columns))
+        produced: dict[tuple, list[z3.ExprRef]] = {}
+        for vals, tuple_term in src_rows:
+            subs = [
+                (s, _to_z3(v, c.type_name)) for (s, c), v in zip(sub_templates, vals)
+            ]
+            if where_term is not None:
+                cond = z3.simplify(z3.substitute(where_term, subs))
+                if z3.is_false(cond):
+                    continue
+                if not z3.is_true(cond):
+                    raise UnsupportedSQL("WHERE clause did not ground to a literal")
+            ov = tuple(
+                _to_python(z3.substitute(term, subs)) for _, term, _ in out_specs
+            )
+            produced.setdefault(ov, []).append(src.bag[tuple_term])
+
+        out_columns = [
+            Column(name=alias, type_name=tname, sort=_sort_for_type(tname))
+            for alias, _, tname in out_specs
+        ]
+        out_sort, ctor, accessors = _make_tuple_sort(name, out_columns)
+        out_bag = z3.Array(name, out_sort, z3.IntSort())
+
+        # Bounded output domain: product of the per-column produced values.
+        col_sets = [sorted({ov[i] for ov in produced}) for i in range(len(out_columns))]
+        out_domains = col_sets
+        out_rel = Relation(
+            name=name,
+            columns=out_columns,
+            tuple_sort=out_sort,
+            constructor=ctor,
+            accessors=accessors,
+            bag=out_bag,
+            domains=out_domains,
+        )
+
+        # bag semantics: out[o] == sum of multiplicities of tuples producing o
+        for o in itertools.product(*col_sets):
+            terms = produced.get(o, [])
+            out_terms = [_to_z3(v, c.type_name) for v, c in zip(o, out_columns)]
+            self.solver.add(out_bag[ctor(*out_terms)] == z3.Sum(terms))
+        return out_rel
