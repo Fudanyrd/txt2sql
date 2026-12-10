@@ -3,7 +3,13 @@
 from z3 import And, IntVal, Or, Solver, Sum, sat, unsat
 
 from sqlassert.compile import build_verifier
-from sqlassert.compile.types import Domain, DomainSpecs, QueryModel, Relation
+from sqlassert.compile.types import (
+    DEFAULT_DOMAIN_SPECS,
+    Domain,
+    DomainSpecs,
+    QueryModel,
+    Relation,
+)
 
 
 def test_return_value_contract_int_and_real():
@@ -28,8 +34,13 @@ def test_custom_domains_via_args():
     _, model = build_verifier(
         "CREATE TABLE t (a INT, b REAL);",
         "SELECT a FROM t;",
-        Domain("INT", (0, 5, 9)),
-        int_domain=(1, 2),
+        domain_specs=DomainSpecs(
+            for_types={
+                **DEFAULT_DOMAIN_SPECS.for_types,
+                "INT": Domain("INT", (0, 5, 9)),
+            },
+            column_overrides={},
+        ),
     )
     # explicit Domain in *args takes precedence over the keyword shortcut.
     assert model.domains["INT"].values == (0, 5, 9)

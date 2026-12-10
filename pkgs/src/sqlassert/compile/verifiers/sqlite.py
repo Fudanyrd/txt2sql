@@ -1,5 +1,10 @@
+from typing import ClassVar
+
 from sqlassert.compile.verifiers.base import Verifier
 
 
 class SQLiteVerifier(Verifier):
-    pass
+    _INT_TYPES: ClassVar[set[str]] = {
+        *Verifier._INT_TYPES,
+        "LONG",
+    }
