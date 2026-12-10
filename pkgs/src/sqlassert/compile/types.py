@@ -62,6 +62,52 @@ class Column:
     sort: z3.SortRef
 
 
+@dataclass(frozen=True)
+class DomainSpecs:
+    """Specifications of a bounded domain for a SQL.
+
+    It first matches the ``column_overrides`` table (keyed by table name and
+    column name) and then the ``for_types`` table (keyed by type name).
+    ``for_types`` is required to cover all possible type names, so this
+    searching will always succeed.
+    """
+
+    for_types: dict[str, Domain]
+    column_overrides: dict[tuple[str, str], Domain] = field(default_factory=dict)
+
+    def get_domain(self, table_name: str, column_name: str, type_name: str) -> Domain:
+        """Return the bounded domain for a column of a table.
+
+        The search order is:
+
+        1. ``column_overrides[(table_name, column_name)]``
+        2. ``for_types[type_name]``
+
+        Parameters
+        ----------
+        table_name:
+            Name of the table containing the column.
+        column_name:
+            Name of the column.
+        type_name:
+            Normalized (uppercased) SQL type name of the column.
+        """
+        t, c = table_name.lower(), column_name.lower()
+        if (t, c) in self.column_overrides:
+            return self.column_overrides[(t, c)]
+        return self.for_types[type_name.upper()]
+
+
+DEFAULT_DOMAIN_SPECS = DomainSpecs(
+    for_types={
+        "INT": Domain("INT", (0, 1, 2)),
+        "REAL": Domain("REAL", (0.0, 1.0, 2.0)),
+        "BOOL": Domain("BOOL", (False, True)),
+    },
+    column_overrides={},
+)
+
+
 @dataclass
 class Relation:
     """A bag of tuples, fully encoded for the bounded type domains.
@@ -114,8 +160,9 @@ class QueryModel:
       nested named subqueries).
     * ``result`` -- the relation produced by the top-level ``candidate_sql``.
     * ``relations`` -- convenience view merging all of the above.
-    * ``domains`` -- the bounded universes used for every encoded type,
-      guaranteed to contain at least ``"INT"`` and ``"REAL"``.
+    * ``domain_specs`` -- the :class:`DomainSpecs` used to bound every column,
+      whose ``for_types`` table is guaranteed to contain at least ``"INT"``
+      and ``"REAL"`` (see also the ``domains`` convenience property).
 
     Important invariant: a relation's ``bag`` is *only* defined on the bounded
     domain stored in ``Relation.domains`` (the Cartesian product of the
@@ -126,10 +173,19 @@ class QueryModel:
 
     dialect: str
     multiplicity: int
-    domains: dict[str, Domain]
+    domain_specs: DomainSpecs
     tables: dict[str, Relation] = field(default_factory=dict)
     aliases: dict[str, Relation] = field(default_factory=dict)
     result: Relation | None = None
+
+    @property
+    def domains(self) -> dict[str, Domain]:
+        """Per-type bounded universes (``domain_specs.for_types``).
+
+        Kept for convenience; per-column overrides are only visible through
+        :attr:`domain_specs`.
+        """
+        return self.domain_specs.for_types
 
     @property
     def relations(self) -> dict[str, Relation]:

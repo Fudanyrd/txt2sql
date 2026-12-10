@@ -226,10 +226,8 @@ class Verifier:
         self._enum_cache: dict[str, list[tuple[tuple, z3.ExprRef]]] = {}
 
     # -- helpers ------------------------------------------------------------
-    def _domain(self, type_name: str) -> tuple:
-        dom = self.model.domains.get(type_name)
-        if dom is None:
-            raise UnsupportedSQL(f"no domain for type {type_name!r}")
+    def _domain(self, table_name: str, column_name: str, type_name: str) -> tuple:
+        dom = self.model.domain_specs.get_domain(table_name, column_name, type_name)
         return dom.values
 
     def _enumerate(self, rel: Relation) -> list[tuple[tuple, z3.ExprRef]]:
@@ -296,7 +294,7 @@ class Verifier:
                 ):
                     key_columns = [elem.name.lower()]
 
-        domains = [self._domain(c.type_name) for c in columns]
+        domains = [self._domain(table_name, c.name, c.type_name) for c in columns]
         sort, ctor, accessors = make_tuple_sort(table_name, columns)
         bag = z3.Array(table_name, sort, z3.IntSort())
         rel = Relation(

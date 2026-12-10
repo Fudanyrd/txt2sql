@@ -16,7 +16,16 @@ semantics). No user-defined correctness criteria are added here.
         int_domain: Sequence[int] | None = None,
         real_domain: Sequence[float] | None = None,
         multiplicity: int = 2,
+        domain_specs: DomainSpecs | None = None,
     ) -> tuple[z3.Solver, QueryModel]
+
+``domain_specs``
+    The :class:`~sqlassert.compile.types.DomainSpecs` that bounds every column.
+    It supports per-column overrides via ``column_overrides`` keyed by
+    ``(table_name, column_name)``, falling back to the per-type ``for_types``
+    table. When given, it takes precedence over ``*args``, ``int_domain`` and
+    ``real_domain``; otherwise those legacy arguments are used to construct a
+    ``DomainSpecs``.
 
 ``*args``
     Zero or more :class:`~sqlassert.compile.types.Domain` objects. They add a
@@ -36,12 +45,20 @@ from collections.abc import Sequence
 
 import z3
 
-from sqlassert.compile.types import Dialect, Domain, QueryModel, Relation
+from sqlassert.compile.types import (
+    DEFAULT_DOMAIN_SPECS,
+    Dialect,
+    Domain,
+    DomainSpecs,
+    QueryModel,
+    Relation,
+)
 
 __all__ = [
     "Column",
     "Dialect",
     "Domain",
+    "DomainSpecs",
     "QueryModel",
     "Relation",
     "UnsupportedSQL",
@@ -66,6 +83,7 @@ def build_verifier(
     int_domain: Sequence[int] | None = None,
     real_domain: Sequence[float] | None = None,
     multiplicity: int = 2,
+    domain_specs: DomainSpecs | None = None,
 ) -> tuple[z3.Solver, QueryModel]:
     """Compile ``schema_sql`` + ``candidate_sql`` into a z3 solver.
 
@@ -77,19 +95,19 @@ def build_verifier(
         dialect = "sqlite"
     dialect = Dialect(dialect).value if isinstance(dialect, Dialect) else str(dialect)
 
-    domains: dict[str, Domain] = {
-        "INT": Domain(
-            "INT", tuple(int_domain if int_domain is not None else (0, 1, 2))
-        ),
-        "REAL": Domain(
-            "REAL", tuple(real_domain if real_domain is not None else (0.0, 1.0, 2.0))
-        ),
-        "BOOL": Domain("BOOL", (False, True)),
-    }
-    for extra in args:
-        domains[extra.type_name.upper()] = extra
+    if domain_specs is None:
+        for_types: dict[str, Domain] = dict(DEFAULT_DOMAIN_SPECS.for_types)
+        if int_domain is not None:
+            for_types["INT"] = Domain("INT", tuple(int_domain))
+        if real_domain is not None:
+            for_types["REAL"] = Domain("REAL", tuple(real_domain))
+        for extra in args:
+            for_types[extra.type_name.upper()] = extra
+        domain_specs = DomainSpecs(for_types=for_types)
 
-    model = QueryModel(dialect=dialect, multiplicity=multiplicity, domains=domains)
+    model = QueryModel(
+        dialect=dialect, multiplicity=multiplicity, domain_specs=domain_specs
+    )
     verifier = Verifier(dialect, model)
     verifier.compile_schema(schema_sql)
     verifier.compile_candidate(candidate_sql)

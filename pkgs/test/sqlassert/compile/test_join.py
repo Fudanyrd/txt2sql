@@ -1,5 +1,6 @@
-from sqlassert.compile import build_verifier
 from z3 import IntVal, Or, Sum, sat, unsat
+
+from sqlassert.compile import build_verifier
 
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS t1(a INT PRIMARY KEY, b1 BOOL);\n"

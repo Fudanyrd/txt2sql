@@ -1,8 +1,9 @@
 """Tests for the SQL verifier contract (:func:`sqlassert.compile.build_verifier`)."""
 
-from sqlassert.compile import build_verifier
-from sqlassert.compile.types import Domain, QueryModel, Relation
 from z3 import And, IntVal, Or, Solver, Sum, sat, unsat
+
+from sqlassert.compile import build_verifier
+from sqlassert.compile.types import Domain, DomainSpecs, QueryModel, Relation
 
 
 def test_return_value_contract_int_and_real():
@@ -32,6 +33,27 @@ def test_custom_domains_via_args():
     )
     # explicit Domain in *args takes precedence over the keyword shortcut.
     assert model.domains["INT"].values == (0, 5, 9)
+
+
+def test_per_column_domain_overrides():
+    """DomainSpecs.column_overrides bounds one column independently of its type."""
+    specs = DomainSpecs(
+        for_types={
+            "INT": Domain("INT", (0, 1, 2)),
+            "REAL": Domain("REAL", (0.0, 1.0, 2.0)),
+            "BOOL": Domain("BOOL", (False, True)),
+        },
+        column_overrides={("t", "a"): Domain("INT", (10, 20, 30))},
+    )
+    solver, model = build_verifier(
+        "CREATE TABLE t (a INT, b INT);",
+        "SELECT a FROM t;",
+        domain_specs=specs,
+    )
+    assert model.tables["t"].domains[0] == (10, 20, 30)
+    assert model.tables["t"].domains[1] == (0, 1, 2)
+    assert model.result.domains == [[10, 20, 30]]
+    assert solver.check() == sat
 
 
 def test_size_preservation_matches_reference_example():
