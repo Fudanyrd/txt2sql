@@ -84,6 +84,7 @@ def build_verifier(
         "REAL": Domain(
             "REAL", tuple(real_domain if real_domain is not None else (0.0, 1.0, 2.0))
         ),
+        "BOOL": Domain("BOOL", (False, True)),
     }
     for extra in args:
         domains[extra.type_name.upper()] = extra

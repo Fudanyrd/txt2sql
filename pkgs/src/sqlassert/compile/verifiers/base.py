@@ -91,6 +91,10 @@ class Verifier:
         "SMALLMONEY",
         "UDECIMAL",
     }
+    _BOOLEAN_TYPES: ClassVar[set[str]] = {
+        "BOOL",
+        "BOOLEAN",
+    }
 
     _EXPR_COMPILERS: ClassVar[dict[type[exp.Expression], Callable]] = {
         exp.Column: lambda self, node, env: self._compile_column(node, env),
@@ -112,6 +116,7 @@ class Verifier:
         exp.Pow: lambda self, node, env: self._compile_binary_arith(
             node, env, operator.pow
         ),
+        exp.Boolean: lambda self, node, env: self._compile_boolean(node, env),
         exp.EQ: lambda self, node, env: self._compile_compare(node, env, operator.eq),
         exp.NEQ: lambda self, node, env: self._compile_compare(node, env, operator.ne),
         exp.GT: lambda self, node, env: self._compile_compare(node, env, operator.gt),
@@ -145,7 +150,20 @@ class Verifier:
         if name not in env:
             raise UnsupportedSQL(f"unknown column: {name}")
         term = env[name]
-        return term, "INT" if term.sort() == z3.IntSort() else "REAL"
+        sort = term.sort()
+        if sort == z3.IntSort():
+            return term, "INT"
+        if sort == z3.RealSort():
+            return term, "REAL"
+        if sort == z3.BoolSort():
+            return term, "BOOL"
+        raise UnsupportedSQL(f"unsupported column sort: {sort}")
+
+    @staticmethod
+    def _compile_boolean(
+        node: exp.Boolean, env: dict[str, z3.ExprRef]
+    ) -> tuple[z3.ExprRef, str]:
+        return z3.BoolVal(bool(node.this)), "BOOL"
 
     def _compile_unary(
         self, node: exp.Expression, env: dict[str, z3.ExprRef], op: Callable
@@ -197,6 +215,8 @@ class Verifier:
             return "INT"
         if name in self._REAL_TYPES:
             return "REAL"
+        if name in self._BOOLEAN_TYPES:
+            return "BOOL"
         raise UnsupportedSQL(f"unsupported SQL type: {name!r}")
 
     def __init__(self, dialect: str, model: QueryModel):

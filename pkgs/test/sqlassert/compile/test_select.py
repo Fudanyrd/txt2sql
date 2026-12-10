@@ -1,9 +1,8 @@
 """Tests for the SQL verifier contract (:func:`sqlassert.compile.build_verifier`)."""
 
-from z3 import And, IntVal, Or, Solver, Sum, sat, unsat
-
 from sqlassert.compile import build_verifier
 from sqlassert.compile.types import Domain, QueryModel, Relation
+from z3 import And, IntVal, Or, Solver, Sum, sat, unsat
 
 
 def test_return_value_contract_int_and_real():
@@ -120,3 +119,17 @@ def test_where_clause_filters():
     )
     assert model.result.domains == [[0, 1, 2]]
     assert solver.check() == sat
+
+
+def test_where_clause_applied():
+    solver, model = build_verifier(
+        "CREATE TABLE t (a INT, b INT);",
+        "SELECT b FROM t WHERE b > 1;",
+    )
+    assert model.result.domains == [[2]]
+    assert solver.check() == sat
+
+    out = model.result
+    count_out_le_1 = Sum([out.bag[IntVal(s)] for s in out.domains[0] if s <= 1])
+    solver.add(count_out_le_1 > 0)
+    assert solver.check() == unsat

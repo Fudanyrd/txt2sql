@@ -16,7 +16,7 @@ from sqlassert.compile.types import Column
 
 
 def z3_to_python_value(term: z3.ExprRef) -> Any:
-    """Reduce a ground term to a Python value (int or float for now)."""
+    """Reduce a ground term to a Python value (int, float, or bool)."""
     term = z3.simplify(term)
     if z3.is_int_value(term):
         return term.as_long()
@@ -24,6 +24,10 @@ def z3_to_python_value(term: z3.ExprRef) -> Any:
         return float(term.as_fraction())
     if z3.is_algebraic_value(term):
         return float(term.approx(16).as_fraction())
+    if z3.is_true(term):
+        return True
+    if z3.is_false(term):
+        return False
     raise UnsupportedSQL(f"cannot ground term: {term}")
 
 
