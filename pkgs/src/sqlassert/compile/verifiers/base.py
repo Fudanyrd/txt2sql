@@ -1,5 +1,6 @@
 import itertools
 import operator
+from collections import defaultdict
 from collections.abc import Callable
 from typing import Any, ClassVar
 
@@ -147,9 +148,16 @@ class Verifier:
         node: exp.Column, env: dict[str, z3.ExprRef]
     ) -> tuple[z3.ExprRef, str]:
         name = node.name.lower()
-        if name not in env:
-            raise UnsupportedSQL(f"unknown column: {name}")
-        term = env[name]
+        table = (node.table or "").lower()
+        if table:
+            key = (table, name)
+            if key not in env:
+                raise UnsupportedSQL(f"unknown column: {table}.{name}")
+            term = env[key]
+        else:
+            if name not in env:
+                raise UnsupportedSQL(f"unknown column: {name}")
+            term = env[name]
         sort = term.sort()
         if sort == z3.IntSort():
             return term, "INT"
@@ -401,19 +409,168 @@ class Verifier:
     def _resolve_relation(self, name: str) -> Relation:
         return self.model.tables.get(name) or self.model.aliases.get(name)  # type: ignore[return-value]
 
+    @staticmethod
+    def _exposed_name(table: exp.Table) -> str:
+        return table.alias_or_name.lower()
+
+    @staticmethod
+    def _join_kind(join: exp.Join) -> str:
+        side = (join.side or "").upper()
+        kind = (join.kind or "").upper()
+        if side == "LEFT":
+            return "LEFT"
+        if side == "RIGHT":
+            return "RIGHT"
+        if side == "FULL":
+            return "FULL"
+        if kind == "CROSS":
+            return "CROSS"
+        return "INNER"
+
+    def _join_cond(
+        self,
+        join: exp.Join,
+        left_sources: list[tuple[Relation, str]],
+        right_rel: Relation,
+        right_ename: str,
+    ) -> exp.Expression | None:
+        on = join.args.get("on")
+        if on is not None:
+            if isinstance(on, exp.Boolean) and on.this is True:
+                return None
+            return on
+
+        using = join.args.get("using")
+        method = (join.method or "").upper()
+        if method != "NATURAL" and not using:
+            return None
+
+        if len(left_sources) != 1:
+            raise UnsupportedSQL("USING / NATURAL joins require a single left relation")
+        left_rel, left_ename = left_sources[0]
+
+        if method == "NATURAL":
+            right_cols = {c.name for c in right_rel.columns}
+            cols = [c.name for c in left_rel.columns if c.name in right_cols]
+        else:
+            cols = [u.name for u in using]
+
+        conds = [
+            exp.EQ(
+                this=exp.column(col, table=left_ename),
+                expression=exp.column(col, table=right_ename),
+            )
+            for col in cols
+        ]
+        if not conds:
+            return None
+        return exp.and_(*conds)
+
+    def _build_join_env(
+        self, sources: list[tuple[Relation, str]]
+    ) -> dict[str, z3.ExprRef]:
+        col_to_names: dict[str, list[str]] = defaultdict(list)
+        for rel, ename in sources:
+            for c in rel.columns:
+                col_to_names[c.name].append(ename)
+
+        env: dict[str, z3.ExprRef] = {}
+        for rel, ename in sources:
+            for c in rel.columns:
+                env[(ename, c.name)] = z3.Const(f"{ename}_{c.name}", c.sort)
+        for rel, ename in sources:
+            for c in rel.columns:
+                if len(col_to_names[c.name]) == 1:
+                    env[c.name] = env[(ename, c.name)]
+        return env
+
+    def _apply_join(
+        self,
+        left_rows: list[tuple[tuple, z3.ExprRef]],
+        right_rows: list[tuple[tuple, z3.ExprRef]],
+        left_sources: list[tuple[Relation, str]],
+        right_source: tuple[Relation, str],
+        kind: str,
+        cond: exp.Expression | None,
+        env: dict[str, z3.ExprRef],
+    ) -> list[tuple[tuple, z3.ExprRef]]:
+        right_rel, right_ename = right_source
+        left_cols = [(ename, c) for rel, ename in left_sources for c in rel.columns]
+        right_cols = [(right_ename, c) for c in right_rel.columns]
+
+        cond_term = None
+        if cond is not None:
+            cond_term, _ = self._compile_expr(cond, env)
+
+        def match(left_vals: tuple, right_vals: tuple) -> bool:
+            if cond_term is None:
+                return True
+            subs = []
+            for (ename, c), v in zip(left_cols, left_vals):
+                if v is None:
+                    raise UnsupportedSQL("NULL-padded column in join condition")
+                subs.append((env[(ename, c.name)], _to_z3(v, c.type_name)))
+            for (ename, c), v in zip(right_cols, right_vals):
+                subs.append((env[(ename, c.name)], _to_z3(v, c.type_name)))
+            ground = z3.simplify(z3.substitute(cond_term, subs))
+            if z3.is_true(ground):
+                return True
+            if z3.is_false(ground):
+                return False
+            raise UnsupportedSQL("join condition did not ground to a literal")
+
+        def has_match(mult_terms: list[z3.ExprRef]) -> z3.ExprRef:
+            # 1 when any matching counterpart tuple has positive multiplicity,
+            # else 0. Null-padding must account for the multiplicity of the
+            # matching side, not just the presence of a value in the domain.
+            return z3.If(z3.Sum(mult_terms) > 0, 1, 0)
+
+        result: list[tuple[tuple, z3.ExprRef]] = []
+        for lvals, lmult in left_rows:
+            right_mults: list[z3.ExprRef] = []
+            for rvals, rmult in right_rows:
+                if match(lvals, rvals):
+                    right_mults.append(rmult)
+                    result.append((lvals + rvals, lmult * rmult))
+            if kind in ("LEFT", "FULL"):
+                pad = (None,) * len(right_cols)
+                hm = has_match(right_mults)
+                result.append((lvals + pad, lmult * (1 - hm)))
+
+        if kind in ("RIGHT", "FULL"):
+            pad = (None,) * len(left_cols)
+            for rvals, rmult in right_rows:
+                left_mults: list[z3.ExprRef] = []
+                for lvals, lmult in left_rows:
+                    if match(lvals, rvals):
+                        left_mults.append(lmult)
+                hm = has_match(left_mults)
+                result.append((pad + rvals, rmult * (1 - hm)))
+
+        return result
+
     def _compile_select(self, select: exp.Select, name: str) -> Relation:
         from_ = select.args.get("from_")
-        if from_ is None or from_.args.get("joins"):
-            raise UnsupportedSQL("joins / FROM-less queries are not supported yet")
-        src = self._resolve_relation(from_.this.name.lower())
-        if src is None:
+        if from_ is None:
+            raise UnsupportedSQL("FROM-less queries are not supported yet")
+
+        base = self._resolve_relation(from_.this.name.lower())
+        if base is None:
             raise UnsupportedSQL(f"unknown relation in FROM: {from_.this.name}")
 
-        # Symbolic variables for the source columns.
-        env: dict[str, z3.ExprRef] = {}
-        sym = [z3.Const(f"{src.name}_{c.name}", c.sort) for c in src.columns]
-        for c, s in zip(src.columns, sym):
-            env[c.name] = s
+        sources: list[tuple[Relation, str]] = [(base, self._exposed_name(from_.this))]
+        join_specs: list[tuple[str, exp.Expression | None]] = []
+        for join in select.args.get("joins") or []:
+            rel = self._resolve_relation(join.this.name.lower())
+            if rel is None:
+                raise UnsupportedSQL(f"unknown relation in JOIN: {join.this.name}")
+            ename = self._exposed_name(join.this)
+            kind = self._join_kind(join)
+            cond = self._join_cond(join, sources, rel, ename)
+            join_specs.append((kind, cond))
+            sources.append((rel, ename))
+
+        env = self._build_join_env(sources)
 
         # Compile projection expressions.
         out_specs: list[tuple[str, z3.ExprRef, str]] = []
@@ -425,14 +582,29 @@ class Verifier:
         where = select.args.get("where")
         where_term, _ = self._compile_expr(where.this, env) if where else (None, None)
 
-        # Evaluate the projection over every concrete source tuple.
-        src_rows = self._enumerate(src)
-        sub_templates = list(zip(sym, src.columns))
+        # Evaluate the projection over every concrete tuple of the joined sources.
+        row_lists = [self._enumerate(rel) for rel, _ in sources]
+        current = [(vals, sources[0][0].bag[t]) for vals, t in row_lists[0]]
+        for i, (kind, cond) in enumerate(join_specs, start=1):
+            right_rel = sources[i][0]
+            right_rows = [(vals, right_rel.bag[t]) for vals, t in row_lists[i]]
+            current = self._apply_join(
+                current,
+                right_rows,
+                sources[:i],
+                sources[i],
+                kind,
+                cond,
+                env,
+            )
+
+        col_sources = [(ename, c) for rel, ename in sources for c in rel.columns]
         produced: dict[tuple, list[z3.ExprRef]] = {}
-        for vals, tuple_term in src_rows:
-            subs = [
-                (s, _to_z3(v, c.type_name)) for (s, c), v in zip(sub_templates, vals)
-            ]
+        for combined_vals, mult in current:
+            subs = []
+            for (ename, c), v in zip(col_sources, combined_vals):
+                if v is not None:
+                    subs.append((env[(ename, c.name)], _to_z3(v, c.type_name)))
             if where_term is not None:
                 cond = z3.simplify(z3.substitute(where_term, subs))
                 if z3.is_false(cond):
@@ -443,7 +615,7 @@ class Verifier:
                 z3_to_python_value(z3.substitute(term, subs))
                 for _, term, _ in out_specs
             )
-            produced.setdefault(ov, []).append(src.bag[tuple_term])
+            produced.setdefault(ov, []).append(mult)
 
         out_columns = [
             Column(name=alias, type_name=tname, sort=_sort_for_type(tname))
