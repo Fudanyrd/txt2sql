@@ -1,0 +1,7 @@
+# Scripts/tools depend on the collaborator,
+# so ignore all files except common utilities.
+
+*
+!lint_bib_lib.py
+!build-doc.sh
+!install-tl.sh
