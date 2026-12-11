@@ -24,4 +24,4 @@ jobs:
         run: ./scripts/install-tl.sh
       - name: Compile LaTeX Files
         working-directory: ./src
-        run: ./scripts/build-doc.sh
+        run: ../scripts/build-doc.sh
