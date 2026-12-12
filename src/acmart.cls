@@ -266,7 +266,7 @@
   \or % acmsmall
     \def\ACM@fontsize{10pt}%
   \or % acmlarge
-    \def\ACM@fontsize{10pt}%
+    \def\ACM@fontsize{12pt}%
   \or % acmtog
     \def\ACM@fontsize{9pt}%
   \or % sigconf

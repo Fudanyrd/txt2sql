@@ -1,4 +1,14 @@
-\documentclass[acmlarge,screen=false]{acmart}
+\documentclass[acmlarge,screen=false,anonymous]{acmart}
+% ------------------------------------------------------------------------------
+% Additional Style Requirements (for our virtual conference)
+% ------------------------------------------------------------------------------
+% - [x] Reference format = GB/T 7714 (2015)
+% - [ ] Font of main text = "simsun"
+% - [x] Font size = 12px
+% - [x] Tikz Figures = "pretty"
+% - [?] Font of figures = "arial"
+% - [ ] word limit = gt(4000)
+% - [x] Line spacing = 20pt
 
 \usepackage[utf8]{inputenc}
 \usepackage{amsmath}
@@ -233,7 +243,7 @@ generation}, and \emph{verification}---which we take as given and leave unchange
 \definecolor{cOK}{HTML}{2E7D32}
 
 \tikzset{
-  every node/.style={font=\footnotesize, align=center, inner sep=3pt},
+  every node/.style={font=\tiny\sf, align=center, inner sep=3pt},
   input/.style={draw=cIn, fill=cIn!8, rounded corners=2pt, text width=2.4cm,
                 minimum height=0.7cm, line width=0.7pt},
   stdgrp/.style={draw=cStd, dashed, fill=cStd!8, rounded corners=4pt,
@@ -249,7 +259,7 @@ generation}, and \emph{verification}---which we take as given and leave unchange
   okbox/.style={draw=cOK, fill=cOK!10, rounded corners=2pt,
                 text width=2.6cm, minimum height=0.8cm},
   flow/.style={-{Stealth[length=2.2mm]}, draw=black!70, line width=0.6pt},
-  elabel/.style={font=\scriptsize, fill=white, inner sep=1pt, text=black!70},
+  elabel/.style={font=\scriptsize\sf, fill=white, inner sep=1pt, text=black!70},
   sectionlabel/.style={font=\scriptsize\bfseries, text=cFocus},
 }
 
