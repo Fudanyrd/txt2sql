@@ -12,6 +12,6 @@ exec pandoc \
   --citeproc \
   --bibliography=ref.bib \
   $CSL_ARG \
-  --number-sections=true \
+  --number-sections \
   proposal.tex \
   -o ../proposal.docx
