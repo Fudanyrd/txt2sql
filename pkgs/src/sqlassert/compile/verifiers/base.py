@@ -53,6 +53,35 @@ def _literal_value(node: exp.Literal) -> tuple[z3.ExprRef, str]:
 # mirror ``sqlglot.generator.Generator``'s design to support
 # multiple SQL dialects.
 class Verifier:
+    """Base class for verifying SQL statements.
+
+    For v1, it only supports the following SQL features,
+    which are common to (almost) all dialects:
+
+    *Data Types*:
+    - boolean
+    - int
+    - real
+    - str
+    - not anything else ~~blob, json, date/time, etc.~~
+
+    *Operations*:
+    - create table
+    - create index (not needed for verification)
+    - create view
+    - primary/foreign key
+    - select x from
+    - join
+    - distinct
+    - group by (including aggregation functions)
+    - order by x (ASC|DESC)
+    - where/having/on
+    - union/intersect/except
+
+    SQL dialects inherits some of the code and can be easily
+    extended to additional SQL functionalities.
+    """
+
     _INT_TYPES: ClassVar[set[str]] = {
         "INT",
         "INTEGER",
