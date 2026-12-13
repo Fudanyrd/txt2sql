@@ -377,8 +377,8 @@ generation}, and \emph{verification}---which we take as given and leave unchange
   {Final SQL\\ (terminate)};
 
 % ---- edges ----
-\draw[flow] (nl.south) -- (std.north);
-\draw[flow] (sc.south) -- (std.north);
+\draw[flow] (nl.south) -- ++(0, -1) -- ++(1.7, 0) -- (std.north);
+\draw[flow] (sc.south) -- ++(0, -1) -- ++(-1.7, 0) -- (std.north);
 \draw[flow] (std.south) -- node[elabel, midway]{candidate SQL $C$} (smt.north);
 \draw[flow] (critic.east) -- (crit.west);
 \draw[flow] (crit.south) -- (smt.north east);
@@ -780,5 +780,145 @@ closes---replacing heuristic termination and clarification with a bounded SMT
 verifier whose counterexample database makes the defect concrete, and whose
 ``no counterexample'' verdict, rather than execution success or the agent's own
 confidence, terminates the loop.
+
+\subsection{SLM-LLM Collaboration}\label{sec:slm-llm}
+
+\textbf{SLM--LLM collaboration} pairs a small, cheap, locally hostable model
+with a large, general-purpose LLM so that each does the part of Text-to-SQL it
+is best at; the complementary \textbf{open-source} thread instead pushes a
+single small open model to match closed state-of-the-art quality while
+remaining inspectable, private, and cheap to serve. The three papers in this
+front \cite{fu_catsql_2023,fan_combining_2024,li_codes_2024} share one
+premise: the accuracy of closed LLMs is bought with opaque architectures,
+data-privacy risk, and per-call inference cost, so the field's real frontier is
+as much about \emph{who pays} for that accuracy as about the accuracy itself.
+The promise is state-of-the-art quality at a fraction of the parameters and
+cost; the risk is that a two-model pipeline is only as strong as the handoff
+between its models, and that a small open model still trails on exactly the
+reasoning-heavy questions that most need it.
+
+The front's lineage shows how this trade-off has been attacked from three
+directions: make the small model fast, split the work between models, and make
+the small model alone good enough to be open. CATSQL \cite{fu_catsql_2023}
+established the efficiency anchor before LLMs dominated. Its \emph{Column
+Action Template} (CAT) sketch fixes the SQL boilerplate---keywords, clause
+structure, set operations---as a template and asks a shared GraPPa encoder plus
+four-layer transformer decoders to fill only the slots (columns, operators,
+values, tables), with parameter sharing across the SELECT, WHERE, GROUP BY,
+ORDER BY, and HAVING clauses. On top of the sketch it runs \emph{Semantics
+Correction}, the first rule-based post-processor to inject database domain
+knowledge into a deep-learning NL2SQL system, fixing token-level violations,
+missing FROM tables, and wrong join paths in a best-effort way that never
+rewrites a correct query into a wrong one. The result is $83.7\%$ execution
+accuracy on the Spider development set---about four points over the previous
+state of the art ($79.3\%$ for PICARD)---with up to $63\times$ the throughput of
+sequence-to-sequence baselines, the paper's evidence that a sketch-constrained
+small model buys accuracy and speed simultaneously.
+
+ZeroNL2SQL \cite{fan_combining_2024} draws the collaboration boundary
+explicitly. Its key empirical finding is that the two model families fail in
+complementary places: fine-tuned SLMs (BART, T5, RESDSQL) generalize poorly on
+complex natural-language reasoning, while LLMs concentrate their errors in
+schema alignment---$42\%$ of LLM errors are wrong table or column selection.
+The framework therefore assigns each failure to the model that does not have
+it: an SLM, fine-tuned with multi-task learning, generates an \emph{SQL
+sketch} (SELECT, FROM, and keywords) under a database-aware serialization that
+forces the model to refer to tables and columns by index rather than copying
+question words, and a question-aware aligner ranks the sketch candidates; an
+LLM then completes the sketch, guided by multi-level value matching that
+expands column $\rightarrow$ table $\rightarrow$ database to recommend the
+values actually stored (e.g., ``timmy'' for ``timothy''), and by an
+execution-based selector that discards sketches whose completed query returns
+null. On Dr.Spider it reaches $74.9\%$ average execution accuracy with
+GPT-3.5-turbo ($77.2\%$ with GPT-4), against $71.7\%$ for the best SLM baseline
+and $63.5\%$ for the vanilla LLM---outperforming SLM-based methods by
+$5.5$--$16.4\%$ and LLM-based methods by $10$--$20\%$.
+
+CodeS \cite{li_codes_2024} removes the large model entirely, arguing that
+closed LLMs (unclear architectures, data privacy risk, expensive inference)
+are the wrong default for a deployable system. It incrementally pre-trains
+StarCoder on a SQL-centric corpus (11\,GB SQL, 6\,GB NL-to-code, 4.5\,GB NL) to
+produce fully open 1B--15B models, and makes the small model competitive
+through \emph{database prompt construction}---a schema filter plus a
+coarse-to-fine BM25/LCS value retriever over column types, comments,
+representative values, and primary/foreign keys---and \emph{bi-directional
+data augmentation} for rapid adaptation to new domains. The fine-tuned
+CodeS-15B reaches $85.4\%$ execution accuracy ($80.3\%$ test-suite accuracy) on
+Spider's development set, ahead of DIN-SQL + GPT-4 ($82.8\%$/$74.2\%$); on BIRD
+it lifts execution accuracy from ChatGPT + CoT's $28.95\%$ to $52.15\%$
+without external knowledge and to $60.37\%$ with it (against $55.90\%$ for
+DIN-SQL + GPT-4), while also posting the best Spider-DK/Syn/Realistic
+robustness numbers among open models and topping BIRD's leaderboard at
+publication.
+
+Taken together, the front matures from ``make the small model fast'' to ``split
+the labor between models'' to ``make the small model alone good enough to be
+open.'' The decisive choice is where to draw the boundary---what the SLM owns,
+what the LLM owns, and whether the LLM is needed at all---and the papers
+converge on the same answer: reserve the small model for structure and schema,
+and the large model for the residual reasoning and value alignment. Crucially,
+every system in this front still terminates on the field's weak correctness
+signals. CATSQL's Semantics Correction is best-effort and only strips obviously
+schema-invalid constructs; ZeroNL2SQL selects whichever candidate merely
+returns a non-null execution result; CodeS scores its beam by execution
+accuracy and keeps the first executable candidate. None of them produces a
+\emph{sound differentiating witness}---a concrete database on which the
+candidate is provably wrong---so a well-divided, cheap, open pipeline can still
+emit a query that executes cleanly yet answers the wrong question. This is
+precisely the silent, execution-legal defect our proposal targets, and the gap
+our counterexample-guided verifier closes.
+
+\subsection{Challenges of Text-to-SQL and the Correctness Gap}\label{sec:challenges}
+
+The four research fronts converge on a shared diagnosis of why Text-to-SQL
+remains hard, and two recent surveys distill that diagnosis into six
+cross-cutting challenges \cite{choi26text,liu26a}. \textbf{Grounding} is the
+entry cost: a system must identify the relevant tables and columns, ground
+question phrases in database \emph{values}, and infer valid join paths before it
+can write any SQL. \textbf{Scale} is the entry barrier: real schemas can be too
+large for a single prompt, and the full schema adds context length, inference
+cost, and irrelevant information. \textbf{Ambiguity} is intrinsic to the
+interface: natural language is variable and underspecified, while SQL demands
+precise semantic alignment and strict logical constraints. \textbf{Efficiency}
+is the economic constraint: LLM-based methods face output instability, limited
+semantic control, and high inference cost, so every design trades accuracy
+against budget. \textbf{Security} is the deployment constraint: a valid query
+can still expose restricted data, modify data, or overload the database, and
+prompt injection and jailbreaking add further risk. Finally,
+\textbf{Correctness} is the quality constraint that the other five ultimately
+serve: a query may \emph{run successfully} yet return a result that differs
+from what the user intended, so execution-guided validation is necessary but
+not sufficient \cite{ren_purple_2024,klopfenstein2026spotit}.
+
+Taken together, the surveys' verdict is that the hard part of Text-to-SQL is
+\emph{reliability, not syntax}: practical systems must jointly optimize
+grounding, semantic correctness, cost, and safety \cite{choi26text,liu26a}. The
+fronts mapped above each attack one slice of this space---schema linking and
+agentic retrieval target grounding and scale, prompting and decomposition target
+reasoning, and ranking and SLM--LLM collaboration target cost---but none of them
+closes the \emph{correctness gap} that the surveys single out: the gap between a
+query that \emph{executes} and a query that \emph{answers the question}. This
+gap is exactly the \emph{silent-error} mode traced through every front above:
+an execution-legal query that returns the wrong result is invisible to
+execution success \cite{wang2023macsql}, to shared-execution filtering
+\cite{lee2024mcssql}, and to LLM-generated unit tests \cite{talaei2024chess},
+and it is precisely the defect that execution-based evaluation systematically
+overlooks \cite{ren_purple_2024,klopfenstein2026spotit}.
+
+This is the gap our proposal tackles at its root, by making correctness the
+termination condition rather than a post-hoc check. A \textbf{Critic Agent}
+first states the \emph{correctness criteria} a correct query must satisfy,
+derived from the question and schema alone, thereby closing the
+\emph{specification gap} that keeps verification offline. A \textbf{bounded SMT
+verifier} then searches for a \emph{counterexample database} that differentiates
+the candidate from those criteria. Where heuristic refinement only names a
+suspected error type \cite{hong26errorllm}, our verifier returns a
+\emph{sound differentiating witness}---a concrete database on which the
+candidate is provably wrong---and that witness is fed back to the generator as
+repair evidence. Verification, rather than execution success, terminates the
+loop, so the correctness challenge is met at its source: a query is accepted
+only when no counterexample to its specification exists, closing the
+silent-error gap that test-based evaluation overlooks
+\cite{klopfenstein2026spotit}.
 
 \end{document}
