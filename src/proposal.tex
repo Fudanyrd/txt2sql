@@ -14,7 +14,8 @@
 \usepackage{amsmath}
 \usepackage{amsfonts}
 \usepackage{amssymb}
-\usepackage[table]{xcolor}
+\usepackage{xcolor}
+\usepackage{colortbl}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta}
 \usepackage{xeCJK}
@@ -475,7 +476,7 @@ refinement for Text-to-SQL.
 \definecolor{cRank}{HTML}{6A1B9A}    % purple   -- generate-then-rank / self-correction
 \definecolor{cSLM}{HTML}{C62828}     % red      -- SLM-LLM collaboration / open-source
 \definecolor{cInd}{HTML}{546E7A}     % blue-grey-- industrial NLIDB systems
-\include{collected.tex} % label is `tab:fronts`
+\include{collected} % label is `tab:fronts`
 
 \section{Appendix -- Literature Review}\label{sec:lr}
 
@@ -630,5 +631,154 @@ heuristic: it reasons about error \emph{types}, not about logical
 \emph{consequences}. This is precisely the gap our proposal closes by replacing
 heuristic error-guided refinement with a sound, witness-producing verifier whose
 counterexample database makes the defect concrete to the generator.
+
+\subsection{Agentic LLM (multi-agent)}\label{sec:agentic}
+
+\textbf{Agentic Text-to-SQL} replaces the single model---even a decomposed
+one---with a set of \textbf{specialized LLM agents} that each own one
+sub-problem: schema retrieval and pruning, decomposition, candidate generation,
+execution, verification, and repair. The agents coordinate through a shared
+loop of \emph{plan $\rightarrow$ act $\rightarrow$ observe $\rightarrow$
+revise}, handing intermediate artifacts---sub-schemas, sub-questions,
+candidates, execution traces---from one specialist to the next. The five papers
+in this front \cite{wang2023macsql,talaei2024chess,cao26apex,wang2026learning,li26beyond}
+share one premise: a single prompt, however well-crafted, wastes the model's
+capacity on what is really a \emph{system} problem, so the work should be split
+across collaborating specialists that can be replaced, expanded, or swapped for
+cheaper open models. The promise is robustness on huge, noisy schemas and
+multi-step questions that defeat monolithic prompting, plus a loop that inspects
+real execution results instead of guessing; the risk is that every extra agent
+multiplies LLM calls, that a single bad handoff propagates into a wrong final
+SQL, and that the coordination state itself becomes a new failure mode.
+
+The front's lineage shows how this trade-off has been attacked from two
+directions: how to \emph{divide the work} among agents, and what
+\emph{grounds the loop's termination}. MAC-SQL \cite{wang2023macsql}
+established the template. Its three agents---a \emph{Selector} that prunes a
+huge database to a relevant sub-schema, a \emph{Decomposer} that splits a
+complex question into sub-questions with chain-of-thought reasoning, and a
+\emph{Refiner} that patches erroneous SQL against execution feedback---are
+activated as needed rather than run unconditionally. With GPT-4 as the backbone
+it reached $59.59\%$ execution accuracy on BIRD, a then-state-of-the-art result,
+and it showed the template is model-agnostic: a fine-tuned Code Llama 7B
+(\emph{SQL-Llama}) playing all three roles scored $43.94\%$, close to vanilla
+GPT-4's $46.35\%$, at a fraction of the cost. CHESS \cite{talaei2024chess}
+specializes the roles further and targets efficiency and privacy: an
+\emph{Information Retriever}, a \emph{Schema Selector}, a \emph{Candidate
+Generator}, and a \emph{Unit Tester} that validates queries against
+LLM-generated natural-language unit tests. Its schema selector cuts catalogs to
+a manageable sub-schema for a roughly $2\%$ accuracy gain at $5\times$ fewer
+tokens, and with a high compute budget it reaches $71.10\%$ on BIRD using
+roughly $83\%$ fewer LLM calls---while running the roles on open-source models
+makes it the strongest privacy-preserving configuration.
+
+The 2026 papers move the question from \emph{who does what} to \emph{what
+grounds the answer}. APEX-SQL \cite{cao26apex} observes that static schemas make
+the model \emph{guess} about column roles and value distributions, so it shifts
+from passive translation to \emph{agentic exploration} over real data. A
+hypothesis--verification loop verbalizes hypotheses about schema items, prunes
+them by dual-pathway filtering, validates column roles against profiled data in
+parallel, and synthesizes a topologically connected sub-schema; during
+generation, exploration directives are retrieved deterministically so the agent
+re-visits the data rather than relying on the static prompt. It reports
+$70.65\%$ execution accuracy on BIRD and $53.03\%$ on Spider 2.0-Snow. MERIT
+\cite{wang2026learning} asks how the loop can \emph{remember}: it maintains
+dual-level long-term memory---episode-level memory for global strategic guidance
+and turn-level memory for local decision support---and learns the retrieval
+policy for each with reinforcement learning, using a lightweight Process Reward
+Model to densify rewards at the turn level. On BIRD-Interact it raises success
+rates and shortens interactions, and the learned policy transfers to
+Spider 2.0-Snow without degradation. PLANPOOL \cite{li26beyond} attacks the
+termination condition head-on: a correct execution result does not imply the
+agent resolved the \emph{underspecified} parts of the question, because agents
+silently abandon ambiguities they already identified (``premature clarification
+termination''). It externalizes the clarification plan as a \emph{mutable
+question pool} from which every planned question must be asked or explicitly
+dropped before the SQL is submitted. Interaction lifts execution accuracy from
+$22.8\%$ to $74.3\%$ on BIRD-Lite, yet the agent still resolves only $2.6$ of
+$3.6$ annotated ambiguities---exposing the gap between ``executes correctly''
+and ``resolved intent.''
+
+Figure~\ref{fig:agentic-workflow} condenses the shared workflow. All five
+systems run the same loop---retrieve and prune, generate, execute and verify,
+refine---and differ mainly in the \emph{feedback signal} that closes it:
+execution errors (MAC-SQL), LLM unit tests (CHESS), data profiling (APEX-SQL),
+retrieved memory (MERIT), and user clarification (PLANPOOL).
+
+\begin{figure}[!htbp]
+\centering
+
+\definecolor{afront}{HTML}{00838F}   % teal   -- agentic front
+\definecolor{adec}{HTML}{6A1B9A}     % purple -- verification decision
+\definecolor{afix}{HTML}{C62828}     % red    -- refine / loop-back
+\definecolor{aok}{HTML}{2E7D32}      % green  -- terminate
+
+\tikzset{
+  every node/.style={font=\scriptsize\sf, align=center, inner sep=3pt},
+  astage/.style={draw=afront, fill=afront!10, rounded corners=3pt,
+                 text width=2.6cm, minimum height=1.35cm, line width=0.8pt},
+  adec/.style={draw=adec, fill=adec!10, rounded corners=3pt,
+               text width=2.6cm, minimum height=1.35cm, line width=0.8pt},
+  aokbox/.style={draw=aok, fill=aok!10, rounded corners=2pt,
+                 text width=2.2cm, minimum height=0.85cm, line width=0.8pt},
+  afixbox/.style={draw=afix, fill=afix!10, rounded corners=2pt,
+                  text width=2.6cm, minimum height=0.95cm, line width=0.8pt},
+  aflow/.style={-{Stealth[length=2.2mm]}, draw=black!70, line width=0.6pt},
+  alabel/.style={font=\scriptsize\sf, fill=white, inner sep=1pt, text=black!70},
+}
+
+\begin{tikzpicture}[x=1.0cm, y=1.0cm]
+
+% shared-loop background
+\draw[fill=afront!4, draw=afront!30, rounded corners=6pt, line width=0.5pt]
+  (-1.5, -3.5) rectangle (9.3, 1.8);
+\node[font=\scriptsize\bfseries, text=afront, anchor=north west] at (-1.5, 1.7)
+  {Shared agentic loop: retrieve $\rightarrow$ generate $\rightarrow$ verify $\rightarrow$ refine};
+
+\node[astage] (retr) at (0, 0)
+  {\textbf{1. Retrieve \& prune}\\ Schema Selector +\\ Information Retriever};
+\node[astage] (gen) at (3.9, 0)
+  {\textbf{2. Decompose \& generate}\\ Decomposer +\\ Candidate Generator};
+\node[adec] (exec) at (7.8, 0)
+  {\textbf{3. Execute \& verify}\\ Refiner / Unit Tester /\\ data profiling};
+\node[aokbox] (ok) at (11.7, 0)
+  {\textbf{Final SQL}\\ (terminate)};
+\node[afixbox] (fix) at (7.8, -2.6)
+  {\textbf{4. Refine \& iterate}\\ rewrite \raisebox{0.3ex}{\textperiodcentered} re-ask \raisebox{0.3ex}{\textperiodcentered} re-explore};
+
+\draw[aflow] (retr) -- (gen);
+\draw[aflow] (gen) -- (exec);
+\draw[aflow] (exec) -- node[alabel, midway, above]{passes} (ok);
+\draw[aflow] (exec.south) -- node[alabel, midway, left]{fails} (fix.north);
+\draw[aflow] (fix.west) -- (3.9, -2.6) node[alabel, below, midway]{revised candidate};
+\draw[aflow] (3.9, -2.6) -- (gen.south);
+
+\end{tikzpicture}
+\caption{The typical multi-agent Text-to-SQL workflow shared by
+MAC-SQL, CHESS, APEX-SQL, MERIT, and PLANPOOL. Specialized agents retrieve and
+prune the schema, decompose the question and generate a candidate, then execute
+and verify it. A passing verification emits the final SQL and terminates the
+loop; a failing one routes to a refine step that loops back with a revised
+candidate. The systems differ mainly in the \emph{feedback signal} that closes
+the loop---execution errors, LLM unit tests, data profiling, retrieved memory,
+or user clarification---and in whether that signal can \emph{prove} the
+candidate correct.}
+\label{fig:agentic-workflow}
+\end{figure}
+
+Taken together, the front matures from ``split the task across specialists'' to
+``guard every handoff and every stop.'' The decisive choices are the
+\emph{division of labor} and the \emph{termination signal}, and both are where
+the remaining failures concentrate. Every one of these systems terminates on a
+\emph{heuristic} signal---execution success, self-generated tests, data
+profiles, or the agent's own judgment that it has asked enough---and none of
+them produces a \emph{sound differentiating witness}: a concrete database on
+which the candidate is provably wrong. PLANPOOL's finding is the sharpest
+statement of the problem: correct execution can mask unresolved intent, exactly
+the silent-error mode our proposal targets. This is the gap our proposal
+closes---replacing heuristic termination and clarification with a bounded SMT
+verifier whose counterexample database makes the defect concrete, and whose
+``no counterexample'' verdict, rather than execution success or the agent's own
+confidence, terminates the loop.
 
 \end{document}
