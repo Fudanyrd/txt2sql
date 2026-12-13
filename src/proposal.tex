@@ -550,4 +550,85 @@ cleanly yet answers the wrong question. This is exactly the class of silent,
 execution-legal defect our proposal targets---one that no execution check can
 surface and that only a sound, witness-producing verifier can expose.
 
+\subsection{LLM Prompting \& Decomposition}\label{sec:llm-prompting}
+
+\textbf{Decomposed prompting} replaces the single end-to-end translation with a
+series of smaller, staged tasks---schema linking, difficulty classification,
+class-specific generation, and self-correction---and feeds each intermediate
+solution forward into the next step. Where the schema-linking front refines
+\emph{what} the model sees, this front refines \emph{how} the model reasons: the
+LLM is left frozen and all of the machinery lives in the prompt and the
+scaffolding around it. The ten papers in this front
+\cite{pourreza2023dinsql,pourreza_dts-sql_2024,lee2024mcssql,shen_select-sql_2024,liao2026learnat,hong26errorllm,choi26text,liu26a,royer26closing,yuan26knapsack}
+share one premise: a monolithic prompt wastes the model's reasoning capacity, so
+decomposition pays off whenever the split and the aggregation are chosen well.
+The promise is state-of-the-art accuracy with \emph{no task-specific
+fine-tuning} and a fraction of the training data; the risk is that prompt
+sensitivity, error propagation through intermediate steps, and the extra tokens
+of multi-round scaffolding can each erode that gain---and that an early mistake
+is carried forward rather than caught.
+
+The front's lineage shows how this trade-off has been attacked from two
+directions: how to \emph{split} the task, and how to \emph{aggregate or repair}
+the candidates it produces. DIN-SQL \cite{pourreza2023dinsql} established the
+template. Its four in-context modules---schema linking, difficulty
+classification and decomposition (easy/non-nested/nested), class-specific
+generation, and self-correction---lift few-shot performance by roughly $10$
+points across three LLMs, reaching $85.3\%$ execution accuracy on the Spider
+test set (against a prior $79.9\%$ state of the art), beating many heavily
+fine-tuned models by at least $5\%$, and setting a then-SOTA $55.9\%$ on BIRD.
+The decisive lesson was not any single module but the \emph{feed-forward}
+structure: the output of each stage becomes the input of the next, so the model
+never has to hold the whole problem at once.
+
+The 2024 papers attack the two risks DIN-SQL exposed. MCS-SQL
+\cite{lee2024mcssql} turns prompt sensitivity from a liability into a
+\emph{diversity source}: it shuffles multiple prompts for linking and
+generation, filters candidates by the shared execution results, and lets the LLM
+choose among the survivors by multiple choice, reaching $65.5\%$ execution
+accuracy (VES $71.4\%$) on BIRD and $89.6\%$ on the Spider test set. SelECT-SQL
+\cite{shen_select-sql_2024} layers a structure-synthesis chain-of-thought,
+self-correction with hand-crafted tips, and a small ensemble, pushing
+GPT-3.5-Turbo to $84.2\%$ on Spider's development set---above the $83.5\%$
+previously reported for GPT-4. DTS-SQL \cite{pourreza_dts-sql_2024} moves the
+decomposition \emph{into the weights}: a two-stage fine-tuning scheme splits the
+task into two simpler subtasks so that 7B open models gain $3$--$7\%$ execution
+accuracy and approach GPT-4 few-shot quality, addressing the privacy concern of
+proprietary backends.
+
+The 2026 papers replace hand-designed prompts with \emph{learned and modeled}
+decomposition. LearNAT \cite{liao2026learnat} observes that manually supplied
+subtasks help a small model by $+30.4\%$ while LLM self-decomposition helps by
+only $+3.4\%$; it therefore \emph{learns} AST-guided verifiable decompositions
+via Monte Carlo tree search and margin-aware preference learning, letting a 7B
+model match GPT-4. ErrorLLM \cite{hong26errorllm} attacks the repair side: it
+argues that refinement fails because errors are never explicitly modeled, so it
+adds static detection and dedicated error tokens for implicit semantic errors,
+then refines the SQL structure by prompting---its key finding being that
+detection quality, not generation, determines refinement effectiveness. Two
+companion directions round out the front: KaSLA \cite{yuan26knapsack} moves the
+decomposition to the \emph{front of the pipeline}, framing schema linking as a
+hierarchical table-then-column knapsack optimization solved by dynamic
+programming (a 1.6B linker that outperforms large LLMs), and Royer et al.
+\cite{royer26closing} retarget generation to \emph{dialect-agnostic query
+plans} with a cross-dialect comparator, escaping the single-dialect assumption
+that nearly all systems share. The two surveys \cite{choi26text,liu26a}
+consolidate the front, situating prompting and decomposition as the
+reasoning-centric axis of the LLM-era Text-to-SQL landscape.
+
+Taken together, the front matures from ``split the prompt'' to ``model the
+failure modes.'' The decisive choices are the \emph{split} and the
+\emph{aggregator}: decomposition helps only when the subtasks are verifiable and
+the repair is error-aware. Crucially, the risks the front itself names are
+exactly the silent defects our proposal targets. DIN-SQL's feed-forward design
+carries an early wrong join key into the final SQL; MCS-SQL's shared-execution
+filter is blind to a query that executes cleanly yet answers the wrong question;
+and ErrorLLM's self-correction is hallucination-prone and, even when it names an
+error type, produces no \emph{differentiating witness}---no concrete database on
+which the candidate is provably wrong. Every correction in this front is
+heuristic: it reasons about error \emph{types}, not about logical
+\emph{consequences}. This is precisely the gap our proposal closes by replacing
+heuristic error-guided refinement with a sound, witness-producing verifier whose
+counterexample database makes the defect concrete to the generator.
+
 \end{document}
