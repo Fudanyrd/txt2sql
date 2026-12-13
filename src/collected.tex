@@ -1,0 +1,50 @@
+% Collected studies grouped by research fronts. (Only source-of-truth for
+% literature review; used by both documents)
+\begin{table}[!htbp]
+\centering
+\caption{The 33 selected papers grouped by research front. Seed papers are
+marked with $\dagger$; surveys are marked with asterisk $^{*}$.}
+\label{tab:fronts}
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{>{\raggedright\arraybackslash}p{5.4cm}
+                >{\raggedright\arraybackslash}p{11.6cm}}
+\toprule
+\textbf{Research front (colour)} & \textbf{Papers} \\
+\midrule
+\rowcolor{cBench!10}
+Benchmarks \& evaluation (blue)
+  & Spider \cite{yu_spider_2018}; BIRD \cite{li2023bird}; Spider 2.0 \cite{lei_spider_2024};
+    SpotIt \cite{klopfenstein2026spotit} \\
+\rowcolor{cSchema!10}
+Schema linking \& neural parsing (green)
+  & RAT-SQL \cite{wang_rat-sql_2019}; PICARD \cite{scholak_picard_2021}; RESDSQL \cite{li_resdsql_2023};
+    E-SQL \cite{caferoglu_e-sql_2024}; RSL-SQL \cite{cao_rsl-sql_2024};
+    Solid-SQL \cite{liu_solid-sql_2024} \\
+\rowcolor{cLLM!10}
+LLM prompting / decomposition (orange)
+  & DIN-SQL \cite{pourreza2023dinsql}; DTS-SQL \cite{pourreza_dts-sql_2024};
+    MCS-SQL \cite{lee2024mcssql}; SelECT-SQL \cite{shen_select-sql_2024};
+    LearnaT \cite{liao2026learnat}; ErrorLLM \cite{hong26errorllm};
+    Choi et al. Survey$^{*}$ \cite{choi26text};
+    Liu et al. Review$^{*}$ \cite{liu26a};
+    Closing the Cross-Dialect Gap \cite{royer26closing};
+    Knapsack Schema Linking \cite{yuan26knapsack} \\
+\rowcolor{cAgentic!10}
+Agentic LLM (multi-agent) (teal)
+  & MAC-SQL \cite{wang2023macsql}; CHESS \cite{talaei2024chess};
+    APEX-SQL \cite{cao26apex}; Learning to Retrieve \cite{wang2026learning};
+    Beyond Correctness \cite{li26beyond} \\
+\rowcolor{cRank!10}
+Generate-then-rank \& self-correction (purple)
+  & GAR \cite{fan_gar_2023}$\dagger$; MetaSQL \cite{fan_metasql_2024}$\dagger$;
+    Purple \cite{ren_purple_2024}$\dagger$; XiYan-SQL \cite{Liu_2026} \\
+\rowcolor{cSLM!10}
+SLM--LLM collaboration \& open-source models (red)
+  & CATSQL \cite{fu_catsql_2023}$\dagger$; Combining SLM+LLM \cite{fan_combining_2024}$\dagger$;
+    CodeS \cite{li_codes_2024} \\
+\rowcolor{cInd!10}
+Industrial NLIDB systems (blue-grey)
+  & Athena++ \cite{sen_athena_2020}$\dagger$ \\
+\bottomrule
+\end{tabular}
+\end{table}

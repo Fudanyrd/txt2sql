@@ -16,6 +16,9 @@
 \usepackage{array}
 \usepackage{caption}
 \usepackage[hidelinks]{hyperref}
+\usepackage{natbib}
+\bibpunct{[}{]}{,}{n}{}{;}
+\setcitestyle{numbers, square}
 
 % ----------------------------------------------------------------------------
 % Research-front colour palette (used both in the diagram and the table)
@@ -59,6 +62,7 @@ are the six seed papers from the \texttt{txt2sql} collection.
 
 \begin{figure}[!htbp]
 \centering
+\label{fig:refgraph}
 \begin{tikzpicture}[x=0.9cm, y=1.0cm]
 
 % ================================================================
@@ -66,53 +70,53 @@ are the six seed papers from the \texttt{txt2sql} collection.
 % ================================================================
 
 % --- Lane 7: Industrial NLIDB systems (blue-grey) ---------------------------
-\node[ind, seednode] (athena) at (2.0, -1.5) {Athena++\\(2020)};
+\node[ind, seednode] (athena) at (2.0, -1.5) {Athena++ \cite{sen_athena_2020}};
 
 % --- Lane 6: Benchmarks & evaluation (blue) ---------------------------------
-\node[bench] (spider)  at (2.5, 0.5)  {Spider\\(2018)};
-\node[bench] (bird)    at (7.8, 0.5)  {BIRD\\(2023)};
-\node[bench] (spider2) at (11.0,0.5)  {Spider 2.0\\(2024)};
-\node[bench] (spotit)  at (15.0,-0.5) {SpotIt\\(2026)};
+\node[bench] (spider)  at (2.5, 0.5)  {Spider \cite{yu_spider_2018}};
+\node[bench] (bird)    at (7.8, 0.5)  {BIRD \cite{li2023bird}};
+\node[bench] (spider2) at (11.0,0.5)  {Spider 2.0 \cite{lei_spider_2024}};
+\node[bench] (spotit)  at (15.0,-0.5) {SpotIt \cite{klopfenstein2026spotit}};
 
 % --- Lane 5: Schema linking & neural parsing (green) ------------------------
-\node[schema] (ratsql)   at (1.5, 2.5)  {RAT-SQL\\(2020)};
-\node[schema] (picard)   at (4.0, 2.5)  {PICARD\\(2021)};
-\node[schema] (resdsql)  at (6.5, 2.5)  {RESDSQL\\(2023)};
-\node[schema] (esql)     at (9.0, 2.5)  {E-SQL\\(2024)};
-\node[schema] (rslsql)   at (11.5,2.5)  {RSL-SQL\\(2024)};
-\node[schema] (solidsql) at (14.0,2.5)  {Solid-SQL\\(2024)};
+\node[schema] (ratsql)   at (1.5, 2.5)  {RAT-SQL \cite{wang_rat-sql_2019}};
+\node[schema] (picard)   at (4.0, 2.5)  {PICARD \cite{scholak_picard_2021}};
+\node[schema] (resdsql)  at (6.5, 2.5)  {RESDSQL \cite{li_resdsql_2023}};
+\node[schema] (esql)     at (9.0, 2.5)  {E-SQL \cite{caferoglu_e-sql_2024}};
+\node[schema] (rslsql)   at (11.5,2.5)  {RSL-SQL \cite{cao_rsl-sql_2024}};
+\node[schema] (solidsql) at (14.0,2.5)  {Solid-SQL \cite{liu_solid-sql_2024}};
 
 % --- Lane 4: LLM prompting / decomposition (orange) -------------------------
 % \node[llm] (c3)        at (0.6, 4.5)  {C3\\(2023)};
-\node[llm] (dinsql)    at (3.0, 4.5)  {DIN-SQL\\(2023)};
+\node[llm] (dinsql)    at (3.0, 4.5)  {DIN-SQL \cite{pourreza2023dinsql}};
 % \node[llm] (dailsql)   at (5.4, 4.5)  {DAIL-SQL\\(2023)};
-\node[llm] (dtssql)    at (6.0, 4.5)  {DTS-SQL\\(2024)};
-\node[llm] (mcssql)    at (10.8,4.5)  {MCS-SQL\\(2024)};
-\node[llm] (selects)   at (13.5,4.5)  {SelECT-SQL\\(2024)};
-\node[llm] (learnat)       at (2.2, 3.4) {LearnaT\\(2026)};
-\node[llm] (choi26survey)  at (4.5, 3.4) {Choi et al. Survey\\(2026)};
-\node[llm] (errorllm)      at (9.0, 3.4) {ErrorLLM\\(2026)};
-\node[llm] (knapsack)      at (11.0,3.4) {Knapsack Schema\\(2026)};
-\node[llm] (liureview)     at (13.8,3.4) {Liu et al. Review\\(2026)};
-\node[llm] (royer26)       at (15.8,3.4) {Cross-Dialect Plans\\(2026)};
+\node[llm] (dtssql)    at (6.0, 4.5)  {DTS-SQL \cite{pourreza_dts-sql_2024}};
+\node[llm] (mcssql)    at (10.8,4.5)  {MCS-SQL \cite{lee2024mcssql}};
+\node[llm] (selects)   at (13.5,4.5)  {SelECT-SQL \cite{shen_select-sql_2024}};
+\node[llm] (learnat)       at (2.2, 3.4) {LearnaT \cite{liao2026learnat}};
+\node[llm] (choi26survey)  at (4.5, 3.4) {Choi et al. Survey \cite{choi26text}};
+\node[llm] (errorllm)      at (9.0, 3.4) {ErrorLLM \cite{hong26errorllm}};
+\node[llm] (knapsack)      at (11.0,3.4) {Knapsack Schema \cite{yuan26knapsack}};
+\node[llm] (liureview)     at (13.8,3.4) {Liu et al. Review \cite{liu26a}};
+\node[llm] (royer26)       at (15.8,3.4) {Cross-Dialect Plans \cite{royer26closing}};
 
 % --- Lane 3: Agentic LLM (multi-agent) (teal) -------------------------------
-\node[agentic] (macsql) at (7.8, 7.4) {MAC-SQL\\(2024)};
-\node[agentic] (chess)  at (10.8,7.4) {CHESS\\(2024)};
-\node[agentic] (apexsql)    at (12.5,5.8) {APEX-SQL\\(2026)};
-\node[agentic] (learnretr)  at (15.0,5.8) {Learning to Retrieve\\(2026)};
-\node[agentic] (li26beyond) at (17.5,5.8) {Beyond Correctness\\(2026)};
+\node[agentic] (macsql) at (7.8, 7.4) {MAC-SQL \cite{wang2023macsql}};
+\node[agentic] (chess)  at (10.8,7.4) {CHESS \cite{talaei2024chess}};
+\node[agentic] (apexsql)    at (12.5,5.8) {APEX-SQL \cite{cao26apex}};
+\node[agentic] (learnretr)  at (15.0,5.8) {Learning to Retrieve \cite{wang2026learning}};
+\node[agentic] (li26beyond) at (17.5,5.8) {Beyond Correctness \cite{li26beyond}};
 
 % --- Lane 2: Generate-then-rank / self-correction (purple) ------------------
-\node[rank, seednode] (gar)     at (3.0, 9.2)  {GAR\\(2023)};
-\node[rank, seednode] (metasql) at (7.0, 9.2)  {MetaSQL\\(2024)};
-\node[rank, seednode] (purple)  at (12.0,9.2)  {Purple\\(2024)};
-\node[rank] (xiyansql)          at (15.0,9.2)  {XiYan-SQL\\(TKDE 2026)};
+\node[rank, seednode] (gar)     at (3.0, 9.2)  {GAR \cite{fan_gar_2023}};
+\node[rank, seednode] (metasql) at (7.0, 9.2)  {MetaSQL \cite{fan_metasql_2024}};
+\node[rank, seednode] (purple)  at (12.0,9.2)  {Purple \cite{ren_purple_2024}};
+\node[rank] (xiyansql)          at (15.0,9.2)  {XiYan-SQL \cite{Liu_2026}};
 
 % --- Lane 1: SLM-LLM collaboration / open-source (red) ----------------------
-\node[slm, seednode] (catsql)    at (3.0, 11.0) {CATSQL\\(2023)};
-\node[slm, seednode] (combining) at (7.5, 11.0) {Combining SLM+LLM\\(2024)};
-\node[slm] (codes)               at (12.0,11.0) {CodeS\\(2024)};
+\node[slm, seednode] (catsql)    at (3.0, 11.0) {CATSQL \cite{fu_catsql_2023}};
+\node[slm, seednode] (combining) at (7.5, 11.0) {Combining SLM+LLM \cite{fan_combining_2024}};
+\node[slm] (codes)               at (12.0,11.0) {CodeS \cite{li_codes_2024}};
 
 % ================================================================
 % Citation / influence edges (later -> earlier)
@@ -187,9 +191,9 @@ are the six seed papers from the \texttt{txt2sql} collection.
 \node[schema,anchor=west]    at (0, -3.6) {Schema linking \& neural parsing};
 \node[llm, anchor=west]      at (0, -4.6) {LLM prompting / decomposition};
 \node[agentic, anchor=west]  at (0, -5.6) {Agentic LLM (multi-agent)};
-\node[rank, anchor=west]     at (0, -6.6) {Generate-then-rank \& self-correction};
-\node[slm, anchor=west]      at (0, -7.6) {SLM--LLM collaboration \& open-source};
-\node[ind, anchor=west]      at (0, -8.6) {Industrial NLIDB systems};
+\node[rank, anchor=west]     at (7.5, -2.6) {Generate-then-rank \& self-correction};
+\node[slm, anchor=west]      at (7.5, -3.8) {SLM--LLM collaboration \& open-source};
+\node[ind, anchor=west]      at (7.5, -5) {Industrial NLIDB systems};
 \end{scope}
 
 \end{tikzpicture}
@@ -203,55 +207,7 @@ Thick-bordered nodes are the six seed papers.}
 % ============================================================================
 \section{Papers grouped by research front}
 % ============================================================================
-
-\begin{table}[!htbp]
-\centering
-\caption{The 33 selected papers grouped by research front. Seed papers are
-marked with $\dagger$; surveys are marked with asterisk $^{*}$.}
-\label{tab:fronts}
-\renewcommand{\arraystretch}{1.35}
-\begin{tabular}{>{\raggedright\arraybackslash}p{5.4cm}
-                >{\raggedright\arraybackslash}p{11.6cm}}
-\toprule
-\textbf{Research front (colour)} & \textbf{Papers} \\
-\midrule
-\rowcolor{cBench!10}
-Benchmarks \& evaluation (blue)
-  & Spider (2018, EMNLP); BIRD (2023, NeurIPS D\&B); Spider 2.0 (2024/ICLR~2025);
-    SpotIt (2026, ICLR) \\
-\rowcolor{cSchema!10}
-Schema linking \& neural parsing (green)
-  & RAT-SQL (2020, ACL); PICARD (2021, EMNLP); RESDSQL (2023, AAAI);
-    E-SQL (2024, arXiv:2409.16751); RSL-SQL (2024, arXiv:2411.00073);
-    Solid-SQL (2024, arXiv:2412.12522) \\
-\rowcolor{cLLM!10}
-LLM prompting / decomposition (orange)
-  & DIN-SQL (2023, NeurIPS); DTS-SQL (2024, arXiv:2402.01117);
-    MCS-SQL (2024, arXiv:2405.07467); SelECT-SQL (2024, arXiv:2409.10007);
-    LearnaT (2026, ICLR); ErrorLLM (2026, KDD);
-    Choi et al. Survey$^{*}$ (2026, Electronics);
-    Liu et al. Review$^{*}$ (2026, Frontiers of Computer Science);
-    Closing the Cross-Dialect Gap (2026, EMNLP Findings);
-    Knapsack Schema Linking (2026, ICDE) \\
-\rowcolor{cAgentic!10}
-Agentic LLM (multi-agent) (teal)
-  & MAC-SQL (2024, NAACL; arXiv:2312.11242); CHESS (2024, arXiv:2405.16755);
-    APEX-SQL (2026, KDD); Learning to Retrieve (2026, EMNLP);
-    Beyond Correctness (2026, arXiv:2610.02739) \\
-\rowcolor{cRank!10}
-Generate-then-rank \& self-correction (purple)
-  & GAR (2023, ICDE)$\dagger$; MetaSQL (2024, ICDE)$\dagger$;
-    Purple (2024, ICDE)$\dagger$; XiYan-SQL (2026, IEEE TKDE) \\
-\rowcolor{cSLM!10}
-SLM--LLM collaboration \& open-source models (red)
-  & CATSQL (2023, VLDB)$\dagger$; Combining SLM+LLM (2024, VLDB)$\dagger$;
-    CodeS (2024, SIGMOD) \\
-\rowcolor{cInd!10}
-Industrial NLIDB systems (blue-grey)
-  & Athena++ (2020, VLDB)$\dagger$ \\
-\bottomrule
-\end{tabular}
-\end{table}
+\input{collected.tex}
 
 \section{Composition summary}
 
@@ -263,4 +219,6 @@ linking for LLMs, ensemble/selection decoding, refinement, and open-source
 models), while the remaining 6 anchor the field's benchmarks and pre-LLM
 neural parsers.
 
+\bibliographystyle{gbt7714-numerical}
+\bibliography{ref}
 \end{document}

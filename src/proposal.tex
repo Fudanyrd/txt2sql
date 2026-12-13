@@ -161,8 +161,9 @@ Our contributions are as follows.
 
 The remainder of this proposal develops the argument. Section~\ref{sec:example}
 motivates the approach with a concrete defect that neither execution success nor unit
-tests can detect; Section~\ref{sec:method} details the framework; and
-Section~\ref{sec:experiments} lays out the evaluation plan.
+tests can detect; Section~\ref{sec:method} details the framework; 
+Section~\ref{sec:experiments} lays out the evaluation plan; and a Systematic Literature
+Review is presented in Section~\ref{sec:lr}.
 
 \section{Motivating Example}\label{sec:example}
 
@@ -466,5 +467,87 @@ refinement for Text-to-SQL.
 
 \bibliographystyle{gbt7714-numerical}
 \bibliography{ref}
+
+\definecolor{cBench}{HTML}{1565C0}   % blue     -- benchmarks & evaluation
+\definecolor{cSchema}{HTML}{2E7D32}  % green    -- schema linking / neural parsing
+\definecolor{cLLM}{HTML}{EF6C00}     % orange   -- LLM prompting / decomposition
+\definecolor{cAgentic}{HTML}{00838F} % teal     -- agentic LLM (multi-agent)
+\definecolor{cRank}{HTML}{6A1B9A}    % purple   -- generate-then-rank / self-correction
+\definecolor{cSLM}{HTML}{C62828}     % red      -- SLM-LLM collaboration / open-source
+\definecolor{cInd}{HTML}{546E7A}     % blue-grey-- industrial NLIDB systems
+\include{collected.tex} % label is `tab:fronts`
+
+\section{Appendix -- Literature Review}\label{sec:lr}
+
+This appendix summarizes the 33-paper corpus that grounds the proposal,
+organized by research front. These papers are obtained by snowballing
+search (i.e. search by backward/forward the reference graph), starting from
+the six seed papers provided by the course staff. We also grouped these
+studies by their research fronts, as shown in Table~\ref{tab:fronts}.
+
+\subsection{Schema Linking \& Neural Parsing}\label{sec:schema-linking}
+
+\textbf{Schema linking} grounds the mentions in a question---entities, values,
+and implicit references---to schema elements: tables, columns, and the join
+paths between them. \textbf{Neural parsing} then turns the grounded question
+into SQL, either by learning the alignment inside an encoder--decoder or by
+consuming an explicitly linked schema. The six papers in this front
+\cite{wang_rat-sql_2019,scholak_picard_2021,li_resdsql_2023,caferoglu_e-sql_2024,cao_rsl-sql_2024,liu_solid-sql_2024}
+share one premise: a parser that sees the whole, unordered schema is wasting
+capacity, so linking should prune it to the relevant items first. The promise is
+a smaller decoding space, fewer hallucinated columns and values, and higher
+accuracy on large, noisy, multi-table databases; the risk is that any missed
+table, column, or join path is unrecoverable downstream, and that even the
+relevant context can be pruned away together with the noise.
+
+The front's lineage shows how this trade-off has been attacked from three
+different loci of control. RAT-SQL \cite{wang_rat-sql_2019} put the alignment
+\emph{inside} the parser: it represents the database as a relation-aware graph
+and models memory--schema alignment as an explicit, typed relation in a
+relation-aware self-attention encoder, lifting Spider exact-match accuracy to
+$57.2\%$ ($65.6\%$ with BERT) and yielding interpretable alignment matrices.
+PICARD \cite{scholak_picard_2021} guards the complementary failure mode at the
+\emph{decoder}: it incrementally parses candidate continuations and rejects
+inadmissible tokens, so the model cannot emit a column or table that does not
+exist---turning a passable fine-tuned T5 into a state-of-the-art Spider and
+CoSQL system without touching the generator.
+
+RESDSQL \cite{li_resdsql_2023} moved linking to \emph{just before the encoder}
+and decoupled it from parsing. A cross-encoder ranks and filters the most
+relevant schema items to inject into the encoder (``ranking-enhanced
+encoding''), and the decoder first emits the SQL \emph{skeleton}---keywords and
+placeholders---before filling in schema items (``skeleton-aware decoding''),
+which improves robustness on Spider-DK, Spider-Syn, and Spider-Realistic. This
+prune-then-parse template became the default for LLM-era systems. E-SQL
+\cite{caferoglu_e-sql_2024} inverts it: instead of pruning the schema, it
+\emph{enriches the question} with the linked tables, columns, values, and a
+construction plan, and augments candidate predicates. It reports $66.29\%$
+execution accuracy on BIRD, and its key negative result is that schema
+\emph{filtering} does not help strong proprietary LLMs---while enriched
+questions clearly help small models (DeepSeek Coder 7B reaches $56.45\%$ on
+BIRD-dev without fine-tuning).
+
+The two 2024 follow-ups target the two risks named above. RSL-SQL
+\cite{cao_rsl-sql_2024} hedges omission and structural-integrity failure with
+\emph{bidirectional} linking (forward and backward pruning, $94\%$ strict
+recall with $83\%$ fewer input columns) and then votes between a full schema
+and a context-augmented simplified schema, reaching $67.2\%$ on BIRD and
+$87.9\%$ on Spider with GPT-4o. Solid-SQL \cite{liu_solid-sql_2024} targets
+distribution shift: it trains a robust schema-linking model with LLM-based data
+augmentation and retrieves demonstrations by structural similarity, reporting
+$82.1\%$ on Spider, $58.9\%$ on BIRD, and an average $+11.6\%$ on the perturbed
+Spider-Syn, Spider-Realistic, and Dr.~Spider benchmarks.
+
+Taken together, the front reframes schema linking as a \emph{precision--recall
+bet}, not a free preprocessing step: pruning pays off only when the linker keeps
+every element the SQL needs \emph{and} enough context to disambiguate it. The
+same goal is pursued at three loci---inside the encoder (RAT-SQL), before the
+encoder (RESDSQL, RSL-SQL, Solid-SQL), and in the prompt (E-SQL)---while PICARD
+guards the decoder. Notably, none of these systems chooses its linking policy
+adaptively per query; the policy is fixed in advance, so a mis-linked element
+(the wrong join path, the wrong value) can still yield a query that executes
+cleanly yet answers the wrong question. This is exactly the class of silent,
+execution-legal defect our proposal targets---one that no execution check can
+surface and that only a sound, witness-producing verifier can expose.
 
 \end{document}
