@@ -86,7 +86,85 @@ test-based evaluation overlooks \cite{klopfenstein2026spotit}.
 
 \maketitle
 
-\section{Motivating Example}
+\section{Introduction}
+
+Text-to-SQL---translating a natural-language question and a database schema into an
+executable SQL query---underpins natural-language interfaces to databases and has been
+transformed by large language models (LLMs) \cite{li2023bird}. Modern systems no longer
+emit a single query in one pass; they orchestrate an \emph{agentic} loop of schema
+retrieval, candidate generation, verification, and refinement
+\cite{wang2023macsql,talaei2024chess}. The loop is effective because most generated
+queries are nearly right, and an agent can inspect execution results and patch what
+fails.
+
+Yet the loop is only as strong as the signal that tells it when a query is correct and
+when to stop, and the two dominant termination conditions are both weaker than they
+appear. \emph{Execution success}---the query runs without error
+\cite{wang2023macsql}---catches syntactic and runtime failures but is blind to a query
+that executes cleanly yet answers the wrong question. \emph{LLM-generated unit tests}
+\cite{talaei2024chess} add intent checks but inherit the generator's own blind spots: a
+test that fails to probe exactly the flawed scenario reports a false positive. Both
+signals are therefore \emph{necessary but not sufficient} to guarantee a correct query.
+The consequence is the \emph{silent-error gap}: queries that execute correctly on the
+evaluation database yet are not equivalent to the gold query, and that execution-based
+evaluation systematically overlooks \cite{ren_purple_2024,klopfenstein2026spotit}.
+
+Formal verification offers the missing guarantee, but so far it has been used only
+\emph{offline} and only for \emph{evaluation}. SpotIt
+\cite{klopfenstein2026spotit} checks \emph{bounded equivalence} of a generated query
+against a human-written gold query over all database instances up to a fixed size bound.
+This yields a sound verdict about correctness, but it requires a gold query, which exists
+only after the fact---in benchmark evaluation, not at generation time. No prior method
+uses formal verification to \emph{guide refinement online}, where no gold query exists.
+Meanwhile, state-of-the-art refinement relies on heuristic error detection, which names
+suspected error types but produces no \emph{differentiating witness}---no concrete
+database on which the candidate is provably wrong \cite{hong26errorllm}. The open
+problem, then, is to bring a sound, witness-producing verifier into the online
+refinement loop.
+
+We propose \emph{counterexample-guided formal verification} for agentic Text-to-SQL
+refinement. The key idea is to replace the gold query with a \emph{specification} that
+can be synthesized at generation time. A \textbf{Critic Agent} first states the
+\emph{correctness criteria} $\varphi$ that a correct answer must satisfy, derived from
+the question and schema alone; a \textbf{bounded SMT verifier} then checks whether the
+candidate query $C$ satisfies $\varphi$ over every database instance up to a fixed size
+bound. When $C$ violates $\varphi$, the verifier returns a \emph{counterexample database}
+that differentiates $C$ from the criteria, and this database is fed back to the generator
+as \emph{concrete repair evidence}. When no counterexample exists, $C$ is certified and
+the loop terminates---verification, rather than execution success, is the stopping
+condition.
+
+The central difficulty, and our primary research lever, is the \emph{specification gap}:
+the verifier is sound only relative to the correctness criteria it is given. If
+$\varphi$ is too weak, a spurious query can be certified; if $\varphi$ is wrong, the
+repair is meaningless. We therefore treat \emph{criteria synthesis} as a first-class
+problem---a tractable task of stating verifiable constraints from the question and
+schema, distinct from full SQL generation. This is what makes formal verification usable
+online: the agent needs no gold query, only a faithful specification of intent.
+
+Our contributions are as follows.
+\begin{itemize}
+  \item \textbf{Verification-guided refinement.} We are the first to steer agentic
+        Text-to-SQL refinement with a bounded SMT verifier \emph{online}, yielding a
+        \emph{sound differentiating witness} (a counterexample database) rather than
+        heuristic error detection \cite{hong26errorllm}.
+  \item \textbf{Tractable criteria synthesis.} We synthesize \emph{verifiable
+        correctness criteria} from the question and schema---a task distinct from full
+        SQL generation---thereby closing the \emph{specification gap} that prevents
+        formal verification from being applied online.
+  \item \textbf{Counterexample-guided repair.} We return counterexamples to the
+        generator as concrete repair evidence, terminate the loop on verification, and
+        evaluate the method on BIRD \cite{li2023bird} to close the \emph{silent-error
+        gap} that execution-based evaluation overlooks
+        \cite{klopfenstein2026spotit}.
+\end{itemize}
+
+The remainder of this proposal develops the argument. Section~\ref{sec:example}
+motivates the approach with a concrete defect that neither execution success nor unit
+tests can detect; Section~\ref{sec:method} details the framework; and
+Section~\ref{sec:experiments} lays out the evaluation plan.
+
+\section{Motivating Example}\label{sec:example}
 
 We illustrate the specification gap and the role of the bounded SMT verifier
 with a concrete defect from the ``Department Highest Salary'' task, a canonical
@@ -206,7 +284,7 @@ predicate is not stumbled upon by accident---it is recovered as a logically
 necessary consequence of the criteria $\varphi$, and the counterexample makes
 the defect concrete to the generator.
 
-\section{Methodology}
+\section{Methodology}\label{sec:method}
 
 Figure~\ref{fig:framework} outlines the proposed framework. The outer loop is the
 standard agentic Text-to-SQL pipeline---\emph{retrieval}, \emph{candidate
@@ -322,7 +400,7 @@ verification (no counterexample) terminates the loop.}
 \label{fig:framework}
 \end{figure}
 
-\section{Experiments}
+\section{Experiments}\label{sec:experiments}
 
 We organize the evaluation around three research questions. \textbf{RQ1}
 (effectiveness): does counterexample-guided verification improve end-to-end
@@ -365,6 +443,26 @@ baselines share the same backbone LLM so that differences isolate the refinement
 signal. We also ablate our own method by (a)~replacing the SMT verifier with
 execution-success termination and (b)~removing counterexample-guided repair,
 leaving only criteria synthesis.
+
+\section{Conclusion}\label{sec:conclusion}
+
+This proposal targets a specific gap in agentic Text-to-SQL refinement: the loop is
+only as strong as the signal that tells it when a query is correct, and both execution
+success \cite{wang2023macsql} and LLM-generated unit tests \cite{talaei2024chess} are
+necessary but not sufficient, leaving a \emph{silent-error gap} that execution-based
+evaluation overlooks \cite{klopfenstein2026spotit}. We propose
+\emph{counterexample-guided formal verification} to close this gap. A Critic Agent
+synthesizes verifiable correctness criteria from the question and schema alone, a
+bounded SMT verifier searches for a counterexample database that differentiates the
+candidate from those criteria, and any counterexample is returned to the generator as
+concrete repair evidence; verification, rather than execution success, terminates the
+loop. The central difficulty is the \emph{specification gap}, which we address by
+treating criteria synthesis as a first-class, tractable problem distinct from full SQL
+generation. Our evaluation plan uses the BIRD benchmark \cite{li2023bird} to test
+whether the approach improves execution accuracy, closes the silent-error gap, and to
+isolate the contribution of each component. Overall, this work advances formal
+verification beyond offline evaluation and toward online, sound, witness-producing
+refinement for Text-to-SQL.
 
 \bibliographystyle{gbt7714-numerical}
 \bibliography{ref}
