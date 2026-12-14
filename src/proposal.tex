@@ -539,6 +539,139 @@ augmentation and retrieves demonstrations by structural similarity, reporting
 $82.1\%$ on Spider, $58.9\%$ on BIRD, and an average $+11.6\%$ on the perturbed
 Spider-Syn, Spider-Realistic, and Dr.~Spider benchmarks.
 
+To make the mechanism concrete, Figure~\ref{fig:schema-linking-example} works
+through the canonical RESDSQL example \cite{li_resdsql_2023}: the question
+``What are the flight numbers of flights departing from City `Aberdeen'?''
+over the three-table schema
+\texttt{airlines(uid, airline, abbreviation, country)},
+\texttt{airports(city, airportcode, airportname, country, countryabbrev)}, and
+\texttt{flights(airline, flightno, sourceairport, destairport)}. Linking
+proceeds in three steps. \emph{Detect mentions} grounds the easy spans---``flight
+numbers'' $\to$ \texttt{flights.flightno}, ``flights'' $\to$ the
+\texttt{flights} table, and ``City `Aberdeen''' $\to$ the value
+\texttt{'Aberdeen'} of \texttt{airports.city}. \emph{Recover the join} resolves
+the span with no lexical match: ``departing from'' must be grounded in the
+foreign key \texttt{flights.sourceairport} $\to$
+\texttt{airports.airportcode}. \emph{Filter and decode} then prunes
+\texttt{airlines}, keeps \texttt{flights} and \texttt{airports}, and emits the
+join that produces the final SQL.
+
+\begin{figure}[!htbp]
+\centering
+
+\definecolor{sq}{HTML}{0D3B66}
+\definecolor{slex}{HTML}{1565C0}
+\definecolor{sval}{HTML}{0F766E}
+\definecolor{sfk}{HTML}{EF6C00}
+\definecolor{spr}{HTML}{546E7A}
+\definecolor{sok}{HTML}{2E7D32}
+
+\tikzset{
+  every node/.style={font=\footnotesize\sf, align=center, inner sep=2pt},
+  qtok/.style={draw=sq, fill=sq!6, rounded corners=2pt, text width=1.6cm,
+               minimum height=0.62cm, line width=0.6pt},
+  thdr/.style={draw=sq, fill=sq!8, rounded corners=2pt, text width=2.1cm,
+               minimum height=0.58cm, line width=0.7pt, font=\bfseries},
+  tcol/.style={draw=black!45, fill=white, rounded corners=2pt, text width=2.1cm,
+               minimum height=0.52cm, font=\ttfamily\footnotesize},
+  pruned/.style={draw=spr, dashed, fill=spr!5, rounded corners=2pt,
+                 text width=2.1cm, minimum height=0.52cm, text=spr!75},
+  outbox/.style={draw=sok, fill=sok!8, rounded corners=3pt,
+                 align=left, font=\scriptsize\sf, inner sep=4pt, line width=0.7pt},
+  arr/.style={-{Stealth[length=2.2mm]}, line width=0.8pt},
+  elab/.style={font=\scriptsize\sf, fill=white, inner sep=1pt, text=black!75},
+}
+
+\begin{tikzpicture}
+
+% ---- question ----
+\node[qtok] (q1) at (-4.9, 0) {What are};
+\node[qtok, draw=slex, fill=slex!10] (q2) at (-2.9, 0) {flight numbers};
+\node[qtok, text width=0.7cm] (q3) at (-1.5, 0) {of};
+\node[qtok, draw=slex, fill=slex!10, text width=1.3cm] (q4) at (-0.35, 0) {flights};
+\node[qtok, draw=sfk, fill=sfk!10, dashed] (q5) at (1.35, 0) {departing from};
+\node[qtok, draw=sval, fill=sval!10] (q6) at (4.15, 0) {City 'Aberdeen'};
+
+% ---- schema tables ----
+\node[pruned, font=\bfseries\sffamily, minimum height=0.58cm] (alhdr) at (-5.6, -2.0) {airlines};
+\node[pruned, font=\ttfamily\footnotesize] (alcol) at (-5.6, -2.8) {uid, airline, \dots};
+\draw[sfk, line width=1pt] (-6.65, -1.7) -- (-4.55, -3.05);
+\node[font=\scriptsize\bfseries, text=sfk!85!black] at (-5.6, -3.45) {pruned};
+
+\node[thdr] (fhdr) at (-1.0, -2.0) {flights};
+\node[tcol, draw=slex, fill=slex!8] (fno) at (-1.0, -2.8) {flightno};
+\node[tcol, draw=sfk, fill=sfk!8] (fsrc) at (-1.0, -3.6) {sourceairport};
+\node[tcol] (fdst) at (-1.0, -4.4) {destairport};
+
+\node[thdr] (ahdr) at (3.9, -2.0) {airports};
+\node[tcol, draw=sval, fill=sval!8] (acity) at (3.9, -2.8) {city};
+\node[tcol, draw=sfk, fill=sfk!8] (acode) at (3.9, -3.6) {airportcode};
+\node[tcol] (aname) at (3.9, -4.4) {airportname};
+
+% ---- matching edges ----
+\draw[arr, slex] (q2.south) -- ++(0, -2.45) -- (fno.west);
+\draw[arr, slex] (q4.south) -- (fhdr.north);
+\draw[arr, sval, dashed] (q6.south) -- (acity.north);
+\draw[arr, sfk, dashed] (q5.south) -- (1.45, -3.6);
+\draw[sfk, dashed, line width=1pt, -{Stealth[length=2.2mm]}] (fsrc.east) -- (acode.west);
+\node[elab, text=sfk!85!black] at (2.3, -3.85) {FK};
+
+% ---- legend ----
+\node[draw=black!30, fill=white, rounded corners=3pt, align=left,
+      font=\scriptsize\sf, inner sep=4pt, text=black!80] at (-5.5, -4.95) {
+  \textbf{Matching}\\[2pt]
+  \textcolor{slex}{\rule[-1.2pt]{5mm}{1.1pt}}\;name match\\[1.5pt]
+  \textcolor{sval}{\rule[-1.2pt]{5mm}{1.1pt}}\;value match\\[1.5pt]
+  \textcolor{sfk}{\rule[-1.2pt]{5mm}{1.1pt}}\;join recovery (FK)
+};
+
+% ---- output ----
+\draw[arr, sok] (0.4, -4.85) -- (0.4, -6.35);
+\node[elab, text=sok!85!black] at (0.4, -5.6) {prune \& decode};
+
+\node[outbox, text width=4.4cm] (linked) at (-2.4, -7.3) {
+  {\footnotesize\bfseries Kept schema}\\[2pt]
+  \texttt{flights: flightno,}\\
+  \texttt{\quad sourceairport, destairport}\\[2pt]
+  \texttt{airports: city,}\\
+  \texttt{\quad airportcode, airportname}\\[2pt]
+  \texttt{FK: sourceairport}\\
+  \texttt{\quad = airportcode}
+};
+
+\node[outbox, text width=5.2cm] (sql) at (3.6, -7.3) {
+  {\footnotesize\bfseries Executable SQL}\\[2pt]
+  \texttt{SELECT flights.flightno}\\
+  \texttt{FROM flights JOIN airports}\\
+  \texttt{ON flights.sourceairport}\\
+  \texttt{\phantom{ON }= airports.airportcode}\\
+  \texttt{WHERE airports.city = 'Aberdeen';}
+};
+
+\draw[arr] (linked.east) -- (sql.west);
+
+\end{tikzpicture}
+\caption{Worked example of schema linking (after RESDSQL, Fig.~1). The question
+is shown as phrase boxes; the three schema tables sit below. \emph{Step 1
+(detect mentions)} grounds the easy spans with \emph{name} matches (solid blue:
+``flight numbers'' $\to$ \texttt{flights.flightno}, ``flights'' $\to$ the
+\texttt{flights} table) and a \emph{value} match (dashed teal: ``City
+`Aberdeen''' $\to$ \texttt{airports.city}). \emph{Step 2 (recover the join)}
+resolves the non-lexical span ``departing from'' by the foreign key
+\texttt{flights.sourceairport} = \texttt{airports.airportcode} (dashed orange).
+\emph{Step 3 (prune and decode)} drops the never-mentioned \texttt{airlines}
+table and keeps \texttt{flights} and \texttt{airports}, from which the parser
+emits the join that yields the SQL on the right.}
+\label{fig:schema-linking-example}
+\end{figure}
+
+The example sharpens the takeaway above: the hard part is not ``Aberdeen.''
+Lexical and value matches are easy; what makes linking fail is the
+\emph{implicit} information---an unmentioned table (\texttt{airports}) and a
+non-lexical join path (\texttt{flights.sourceairport} =
+\texttt{airports.airportcode})---that a pure name-based matcher cannot see and
+that a pruned-but-incomplete schema cannot recover.
+
 Taken together, the front reframes schema linking as a \emph{precision--recall
 bet}, not a free preprocessing step: pruning pays off only when the linker keeps
 every element the SQL needs \emph{and} enough context to disambiguate it. The
@@ -616,6 +749,98 @@ plans} with a cross-dialect comparator, escaping the single-dialect assumption
 that nearly all systems share. The two surveys \cite{choi26text,liu26a}
 consolidate the front, situating prompting and decomposition as the
 reasoning-centric axis of the LLM-era Text-to-SQL landscape.
+
+Figure~\ref{fig:decomposed-pipeline} visualizes this four-stage decomposed
+prompting pipeline---link, classify and decompose, generate candidates, and
+correct and select---with the ``higher-paid-than-manager'' question as a
+worked example.
+
+\begin{figure}[!htbp]
+\centering
+
+\definecolor{pQ}{HTML}{0D3B66}
+\definecolor{pStep}{HTML}{EF6C00}
+\definecolor{pSub}{HTML}{1565C0}
+\definecolor{pSQL}{HTML}{2E7D32}
+
+\tikzset{
+  every node/.style={font=\footnotesize\sf, align=center, inner sep=2pt},
+  qbox/.style={draw=pQ, fill=pQ!6, rounded corners=3pt, text width=14.0cm,
+               minimum height=0.9cm, line width=0.7pt},
+  stage/.style={draw=pStep, fill=pStep!10, rounded corners=3pt,
+                text width=3.2cm, minimum height=1.5cm, line width=0.7pt},
+  subbox/.style={draw=pSub, fill=pSub!6, rounded corners=3pt, align=left,
+                 font=\scriptsize\sf, inner sep=4pt, line width=0.6pt,
+                 minimum height=3.2cm},
+  sqlbox/.style={draw=pSQL, fill=pSQL!6, rounded corners=3pt, align=left,
+                 font=\scriptsize\sf, inner sep=4pt, line width=0.6pt,
+                 minimum height=3.2cm},
+  parr/.style={-{Stealth[length=2.2mm]}, line width=0.8pt},
+  plabel/.style={font=\scriptsize\sf, fill=white, inner sep=1pt, text=black!75},
+}
+
+\begin{tikzpicture}
+
+% ---- question ----
+\node[qbox] (q) at (0, 0)
+  {Question: \emph{``What are the names of employees who earn more than their direct managers?''}};
+
+% ---- four-stage pipeline ----
+\draw[fill=pStep!4, draw=pStep!30, rounded corners=5pt, line width=0.5pt]
+  (-7.5, -0.7) rectangle (7.5, -3.25);
+\node[font=\scriptsize\bfseries, text=pStep, anchor=south west] at (-7.4, -1.2)
+  {Four-stage decomposed prompting pipeline};
+
+\node[stage] (s1) at (-5.7, -2.25)
+  {\textbf{1\,\textperiodcentered\,Schema link}\\ ground question in\\ relevant tables/columns};
+\node[stage] (s2) at (-1.9, -2.25)
+  {\textbf{2\,\textperiodcentered\,Classify \& decompose}\\ label difficulty,\\ split into sub-tasks};
+\node[stage] (s3) at (1.9, -2.25)
+  {\textbf{3\,\textperiodcentered\,Generate candidates}\\ class-specific prompts\\ emit candidate SQL};
+\node[stage] (s4) at (5.7, -2.25)
+  {\textbf{4\,\textperiodcentered\,Correct \& select}\\ self-correct, then\\ filter and choose};
+
+\draw[parr] (q.south) -- (0, -1.2);
+\draw[parr] (s1) -- (s2);
+\draw[parr] (s2) -- (s3);
+\draw[parr] (s3) -- (s4);
+
+% ---- worked example ----
+\draw[parr] (0, -2.8) -- node[plabel, midway, right]{worked example} (0, -4.25);
+
+\node[subbox, anchor=north, text width=6.4cm] (sub) at (-3.5, -4.15) {
+  \textcolor{pSub}{\footnotesize\bfseries Decomposed sub-tasks}\\[2pt]
+  \textbf{1. Link} ``name'' $\to$ \texttt{name}; ``pay'' $\to$ \texttt{salary};
+  ``manager'' $\to$ \texttt{manager\_id}.\\[2pt]
+  \textbf{2. Classify \& decompose} Non-nested: pair each employee with their
+  manager, then compare pay.\\[2pt]
+  \textbf{3. Generate} Emit the plan with \texttt{JOIN}, \texttt{WHERE},
+  \texttt{SELECT}.\\[2pt]
+  \textbf{4. Correct} Check the manager match and strict \texttt{>}.
+};
+
+\node[sqlbox, anchor=north, text width=6.4cm] (sql) at (3.5, -4.15) {
+  \textcolor{pSQL}{\footnotesize\bfseries Final SQL}\\[2pt]
+  \texttt{SELECT e.name}\\
+  \texttt{FROM employees AS e}\\
+  \texttt{JOIN employees AS m}\\
+  \texttt{\quad ON e.manager\_id = m.id}\\
+  \texttt{WHERE e.salary > m.salary;}
+};
+
+\draw[parr] (sub.east) -- (sql.west);
+
+\end{tikzpicture}
+\caption{The decomposed prompting pipeline shared by this front (after
+DIN-SQL, Fig.~2). A question is pushed through four stages---schema link,
+classify and decompose, generate candidates, and correct and select---whose
+outputs feed forward into the next stage. The worked example instantiates the
+four stages on ``employees who earn more than their direct managers'': the
+decomposed sub-tasks are linked and split on the left, and the final SQL is
+emitted on the right. The decisive choices are the \emph{split} and the
+\emph{aggregator}.}
+\label{fig:decomposed-pipeline}
+\end{figure}
 
 Taken together, the front matures from ``split the prompt'' to ``model the
 failure modes.'' The decisive choices are the \emph{split} and the
